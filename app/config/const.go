@@ -232,4 +232,5 @@ const (
 	Upgrade2_20   = "v2.20"
 	Upgrade2_21   = "v2.21"
 	Upgrade2_22   = "v2.22"
+	Upgrade2_22_1 = "v2.22.1"
 )
