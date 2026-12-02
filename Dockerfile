@@ -1,26 +1,25 @@
 # syntax=docker/dockerfile:1
 
 ARG ALPINE_VERSION="3.18"
-ARG BUILDPLATFORM=linux/amd64
 ARG BASE_IMAGE="alpine:${ALPINE_VERSION}"
-FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS base
+FROM ${BASE_IMAGE} AS base
 
 ###############################################################################
 # Builder
 ###############################################################################
 
 FROM base AS builder-stage-1
-ARG GO_VERSION="1.24.13"
+ARG GO_VERSION="1.27.4"
 ARG GIT_COMMIT
 ARG GIT_VERSION
-ARG BUILDPLATFORM
+ARG TARGETARCH
 ARG GOOS=linux \
-    GOARCH=amd64
-ENV GOOS=$GOOS \ 
+    GOARCH=$TARGETARCH
+ENV GOOS=$GOOS \
     GOARCH=$GOARCH
 
 RUN wget https://go.dev/dl/go${GO_VERSION}.linux-${GOARCH}.tar.gz &&\
-    tar -C / -xvzf go${GO_VERSION}.linux-${GOARCH}.tar.gz &&\
+    tar -C / -xzf go${GO_VERSION}.linux-${GOARCH}.tar.gz &&\
     rm go${GO_VERSION}.linux-${GOARCH}.tar.gz
 ENV PATH="$PATH:/go/bin"
 ENV GOPATH="/go"
@@ -52,48 +51,35 @@ RUN set -eux &&\
 # download dependencies to cache as layer
 WORKDIR ${GOPATH}/src/app
 COPY ledger-go ./ledger-go
-COPY go.mod go.sum  ./
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=cache,target=/root/go/pkg/mod \
-    go mod download -x
+COPY go.mod go.sum ./
 
-# Cosmwasm - Download correct libwasmvm version
-RUN set -eux &&\
-    WASMVM_VERSION=$(go list -m github.com/CosmWasm/wasmvm/v3 | cut -d ' ' -f 2) && \
-    WASMVM_DOWNLOADS="https://github.com/CosmWasm/wasmvm/releases/download/${WASMVM_VERSION}"; \
-    wget ${WASMVM_DOWNLOADS}/checksums.txt -O /tmp/checksums.txt; \
-    if [ ${BUILDPLATFORM} = "linux/amd64" ]; then \
-        WASMVM_URL="${WASMVM_DOWNLOADS}/libwasmvm_muslc.x86_64.a"; \
-        WASMVM_FILE="libwasmvm_muslc.x86_64.a"; \
-    elif [ ${BUILDPLATFORM} = "linux/arm64" ]; then \
-        WASMVM_URL="${WASMVM_DOWNLOADS}/libwasmvm_muslc.aarch64.a"; \
-        WASMVM_FILE="libwasmvm_muslc.aarch64.a"; \
-    else \
-        echo "Unsupported Build Platfrom ${BUILDPLATFORM}"; \
-        exit 1; \
-    fi; \
-    wget ${WASMVM_URL} -O /lib/${WASMVM_FILE}; \
-    CHECKSUM=`sha256sum /lib/${WASMVM_FILE} | cut -d" " -f1`; \
-    grep ${CHECKSUM} /tmp/checksums.txt; \
-    rm /tmp/checksums.txt 
+RUN go mod download
+
+# Use the matching, checksum-verified library from the public WasmVM release.
+RUN set -eu; \
+    case "$GOARCH" in \
+        amd64) archive=libwasmvm_muslc.x86_64.a ;; \
+        arm64) archive=libwasmvm_muslc.aarch64.a ;; \
+        *) echo "Unsupported build architecture: $GOARCH" >&2; exit 1 ;; \
+    esac; \
+    wasmvm_version=$(go list -mod=readonly -m -f '{{.Version}}' github.com/CosmWasm/wasmvm/v3); \
+    downloads="https://github.com/CosmWasm/wasmvm/releases/download/$wasmvm_version"; \
+    cd /lib; \
+    wget -O "$archive" "$downloads/$archive"; \
+    wget -O /tmp/wasmvm-checksums.txt "$downloads/checksums.txt"; \
+    checksum=$(awk -v archive="$archive" '$2 == archive { print $1 }' /tmp/wasmvm-checksums.txt); \
+    test -n "$checksum"; \
+    printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c -; \
+    rm /tmp/wasmvm-checksums.txt
 
 ###############################################################################
 
-FROM builder-stage-1 as builder-stage-2
+FROM builder-stage-1 AS builder-stage-2
 
-ARG GOOS=linux \
-    GOARCH=amd64
-
-ENV GOOS=$GOOS \ 
-    GOARCH=$GOARCH
-
-# Copy the remaining files
-COPY . .
-
-# Build app binary
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=cache,target=/root/go/pkg/mod \
-    go install \
+# Build app binary from the mounted source tree.
+RUN --mount=type=bind,target=/source \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go -C /source install \
         -mod=readonly \
         -tags "netgo,muslc" \
         -ldflags " \
@@ -107,15 +93,18 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
         " \
         -buildmode=pie \
         -trimpath \
-        ./...
+        ./cmd/terrad
 
 # Strip the RPATH/RUNPATH baked in by the external linker so the released
 # binary does not try to load libraries from build-time paths
 RUN patchelf --remove-rpath /go/bin/terrad
 
+FROM scratch AS release-binary
+COPY --from=builder-stage-2 /go/bin/terrad /terrad
+
 ################################################################################
 
-FROM alpine:${ALPINE_VERSION} as terra-core
+FROM alpine:${ALPINE_VERSION} AS terra-core
 
 COPY --from=builder-stage-2 /go/bin/terrad /usr/local/bin/terrad
 
