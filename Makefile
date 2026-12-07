@@ -7,7 +7,7 @@ BINDIR ?= $(GOPATH)/bin
 BUILDDIR ?= $(CURDIR)/build
 DOCKER := $(shell which docker)
 SHA256_CMD = sha256sum
-GO_VERSION ?= "1.23.6"
+GO_VERSION ?= "1.25.14"
 # don't override user values
 ifeq (,$(VERSION))
   VERSION := $(shell git describe --tags)
@@ -155,9 +155,7 @@ build-release-amd64: go.sum $(BUILDDIR)/
 		--build-arg GO_VERSION=$(GO_VERSION) \
 		--build-arg GIT_VERSION=$(VERSION) \
 		--build-arg GIT_COMMIT=$(COMMIT) \
-    --build-arg BUILDPLATFORM=linux/amd64 \
-    --build-arg GOOS=linux \
-    --build-arg GOARCH=amd64 \
+		--platform linux/amd64 \
 		-t core:local-amd64 \
 		--load \
 		-f Dockerfile .
@@ -175,9 +173,7 @@ build-release-arm64: go.sum $(BUILDDIR)/
 		--build-arg GO_VERSION=$(GO_VERSION) \
 		--build-arg GIT_VERSION=$(VERSION) \
 		--build-arg GIT_COMMIT=$(COMMIT) \
-    --build-arg BUILDPLATFORM=linux/arm64 \
-    --build-arg GOOS=linux \
-    --build-arg GOARCH=arm64 \
+		--platform linux/arm64 \
 		-t core:local-arm64 \
 		--load \
 		-f Dockerfile .
