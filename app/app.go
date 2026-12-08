@@ -17,6 +17,7 @@ import (
 
 	"github.com/terra-money/core/v2/app/custom_queriers"
 	"github.com/terra-money/core/v2/app/keepers"
+	"github.com/terra-money/core/v2/app/recoverylock"
 
 	"cosmossdk.io/client/v2/autocli"
 	"cosmossdk.io/core/appmodule"
@@ -149,7 +150,8 @@ func NewTerraApp(
 	baseAppOptions = append(baseAppOptions, baseapp.SetOptimisticExecution())
 
 	// upgrade handlers
-	app.configurator = module.NewConfigurator(app.appCodec, app.MsgServiceRouter(), app.GRPCQueryRouter())
+	lock := app.Keepers.RecoveryLock
+	app.configurator = module.NewConfigurator(app.appCodec, recoverylock.MsgServices{Inner: app.MsgServiceRouter(), L: lock}, app.GRPCQueryRouter())
 
 	/****  Module Options ****/
 
@@ -190,13 +192,14 @@ func NewTerraApp(
 			HandlerOptions: cosmosante.HandlerOptions{
 				AccountKeeper:   app.Keepers.AccountKeeper,
 				BankKeeper:      app.Keepers.BankKeeper,
-				FeegrantKeeper:  app.Keepers.FeeGrantKeeper,
+				FeegrantKeeper:  recoverylock.FeeGrants{FeegrantKeeper: app.Keepers.FeeGrantKeeper, L: lock},
 				SignModeHandler: encodingConfig.TxConfig.SignModeHandler(),
 				SigGasConsumer:  cosmosante.DefaultSigVerificationGasConsumer,
 			},
 			BankKeeper:            app.Keepers.BankKeeper,
 			FeeShareKeeper:        app.Keepers.FeeShareKeeper,
 			IBCkeeper:             app.Keepers.IBCKeeper,
+			RecoveryLock:          lock,
 			TXCounterStoreService: txCounterStoreService,
 			NodeConfig:            wasmConfig,
 			Codec:                 encodingConfig.Marshaler,

@@ -55,3 +55,6 @@ jobs:
       - name: simulate
         run: |
           make simulate
+      - name: Test recovery lock
+        run: |
+          go test -mod=readonly ./app/recoverylock/... ./app/ante/...
