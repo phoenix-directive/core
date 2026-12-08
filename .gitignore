@@ -12,6 +12,9 @@
 
 
 # Build
+/.modcache/
+/.private-deps/
+/.private-go-cache/
 bin
 build
 vendor

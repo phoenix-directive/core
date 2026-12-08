@@ -48,10 +48,10 @@ jobs:
   test-simulation:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v3
       - uses: actions/setup-go@v4
         with:
-          go-version: 1.24.13
-      - uses: actions/checkout@v3
+          go-version-file: go.mod
       - name: simulate
         run: |
           make simulate
