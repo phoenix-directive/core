@@ -13,7 +13,6 @@ permissions:
 
 env:
   GO_VERSION: 1.27.5
-  TAR_PATH: /tmp/terramoneycore.tar
   IMAGE_NAME: terramoneycore
 
 concurrency:
@@ -21,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-docker:
+  e2e-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,49 +40,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@885d1462b80bc1c1c7f0b00334ad271f09369c55 # v2
 
-      - name: Build and export
+      - name: Build and load the local chain image
         uses: docker/build-push-action@0a97817b6ade9f46837855d676c4cca3a2471fc9 # v4
         with:
           context: .
           tags: ${{ env.IMAGE_NAME }}:latest
-          outputs: type=docker,dest=${{ env.TAR_PATH }}
+          load: true
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.IMAGE_NAME }}
-          path: ${{ env.TAR_PATH }}
-
-  e2e-tests:
-    needs: build-docker
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # names of `make` commands to run tests
-        test:
-          - "test-e2e-pmf"
-      fail-fast: false
-
-    steps:
-      - name: Set up Go ${{ env.GO_VERSION }}
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: interchaintest/go.sum
-
-      - name: checkout chain
-        uses: actions/checkout@v4
-
-      - name: Download Tarball Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.IMAGE_NAME }}
-          path: /tmp
-
-      - name: Load Docker Image
-        run: |
-          docker image load -i ${{ env.TAR_PATH }}
-          docker image ls -a
-
-      - name: Run Test
-        run: make ${{ matrix.test }}
+      - name: Run PMF interchain tests
+        run: make test-e2e-pmf
