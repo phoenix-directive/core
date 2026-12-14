@@ -1,8 +1,8 @@
 {
   "swagger": "2.0",
   "info": {
-    "description": "Explore the <a target='_blank' href='https://github.com/terra-money/core'>Terra Core v2.11 source code</a><br/>Interact with the chain using <a target='_blank' href='https://station.money/'>Station</a><br/>Create a DAO using <a target='_blank' href='https://enterprise.money/'>Enterprise</a><br/>Run on-chain automated jobs with <a target='_blank' href='https://warp.money/'>Warp</a><br/>Explore the network using <a target='_blank' href='https://terrasco.pe/'>TerraScope</a><br/>Learn about cross-chain staking with <a target='_blank' href='https://alliance.money/'>Alliance</a><br/>For more information on Terra, visit the <a target='_blank' href='https://docs.terra.money/'>Terra Docs</a>",
-    "version": "2.11"
+    "description": "Explore the <a target='_blank' href='https://github.com/terra-money/core'>Terra Core source code</a><br/>Interact with the chain using <a target='_blank' href='https://station.money/'>Station</a><br/>Create a DAO using <a target='_blank' href='https://enterprise.money/'>Enterprise</a><br/>Run on-chain automated jobs with <a target='_blank' href='https://warp.money/'>Warp</a><br/>Explore the network using <a target='_blank' href='https://terrasco.pe/'>TerraScope</a><br/>Learn about cross-chain staking with <a target='_blank' href='https://alliance.money/'>Alliance</a><br/>For more information on Terra, visit the <a target='_blank' href='https://docs.terra.money/'>Terra Docs</a>",
+    "version": "2.23"
   },
   "apis": [
     {
@@ -54,6 +54,20 @@
       "operationIds": {
         "rename": {
           "Params": "FeeshareParams"
+        }
+      }
+    },
+    {
+      "url": "./tmp-swagger-gen/phoenix/liquidstaking/v1/query.swagger.json",
+      "tags": {
+        "add": [
+          "4.LiquidStaking"
+        ]
+      },
+      "operationIds": {
+        "rename": {
+          "Params": "LiquidStakingParams",
+          "Pool": "LiquidStakingPool"
         }
       }
     },
@@ -134,6 +148,14 @@
         "rename": {
           "Params": "IBCTransferParams"
         }
+      }
+    },
+    {
+      "url": "./tmp-swagger-gen/ibc/applications/rate_limiting/v1/query.swagger.json",
+      "tags": {
+        "add": [
+          "5.IBC"
+        ]
       }
     },
     {
@@ -276,19 +298,6 @@
       "operationIds": {
         "rename": {
           "Params": "ConsensusParams"
-        }
-      }
-    },
-    {
-      "url": "./tmp-swagger-gen/cosmos/group/v1/query.swagger.json",
-      "tags": {
-        "add": [
-          "Group"
-        ]
-      },
-      "operationIds": {
-        "rename": {
-          "Params": "GroupParams"
         }
       }
     },

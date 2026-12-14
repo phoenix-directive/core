@@ -54,7 +54,7 @@ import (
 	ibctransfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 	ibc "github.com/cosmos/ibc-go/v11/modules/core"
 
-	alliancetypes "github.com/terra-money/alliance/x/alliance/types"
+	alliancetypes "github.com/terra-money/core/v2/x/alliance/types"
 	feesharetypes "github.com/terra-money/core/v2/x/feeshare/types"
 	tokenfactorytypes "github.com/terra-money/core/v2/x/tokenfactory/types"
 
@@ -77,7 +77,7 @@ import (
 
 	"github.com/terra-money/core/v2/x/tokenfactory"
 
-	"github.com/terra-money/alliance/x/alliance"
+	"github.com/terra-money/core/v2/x/alliance"
 	feeshare "github.com/terra-money/core/v2/x/feeshare"
 	"github.com/terra-money/core/v2/x/liquidstaking"
 	liquidstakingtypes "github.com/terra-money/core/v2/x/liquidstaking/types"

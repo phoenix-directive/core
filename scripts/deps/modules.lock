@@ -4,7 +4,6 @@ github.com/phoenix-directive/cosmos-sdk@v0.50.15-terra.0 h1:V9B8wAkXBl1pI0cTE1Ay
 cosmossdk.io/api@v1.1.0 h1:/IcKzMGxzr+Xog95+TXEOMXxBulGs2M3jSa4jmEiK7s=
 cosmossdk.io/api@v0.9.2 h1:9i9ptOBdmoIEVEVWLtYYHjxZonlF/aOVODLFaxpmNtg=
 github.com/cometbft/cometbft@v0.40.1 h1:mYA1p9Ud0nkh3cMdC9z+ruiGkpEB+dSjIZ/jegMnsz4=
-github.com/phoenix-directive/alliance@v0.5.1 h1:dZ0HD6XuTAxjZSP9olhnL05hYr99VGmFGW0/0cnHMLA=
 github.com/CosmWasm/wasmd@v0.70.6 h1:IFPjl3JrArYOZjhaWyOcc0jcqvVqrcClvHMM/GTV/9Y=
 github.com/cosmos/ibc-go/modules/capability@v1.0.1 h1:ibwhrpJ3SftEEZRxCRkH0fQZ9svjthrX2+oXdZvzgGI=
 github.com/cosmos/ibc-go/v11@v11.2.0 h1:CgCJYCwf3FlA9U3IovQq/q7lfTJ0pll3GgqWAwWO0wY=

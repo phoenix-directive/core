@@ -12,7 +12,7 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 	log "cosmossdk.io/log/v2"
-	custombankkeeper "github.com/terra-money/alliance/custom/bank/keeper"
+	custombankkeeper "github.com/terra-money/core/v2/custom/bank/keeper"
 	customterratypes "github.com/terra-money/core/v2/x/bank/types"
 )
 

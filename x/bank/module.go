@@ -4,7 +4,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/codec"
 	"github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	customalliancemod "github.com/terra-money/alliance/custom/bank"
+	customalliancemod "github.com/terra-money/core/v2/custom/bank"
 	custombankkeeper "github.com/terra-money/core/v2/x/bank/keeper"
 
 	"github.com/cosmos/cosmos-sdk/types/module"

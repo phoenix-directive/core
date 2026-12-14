@@ -42,7 +42,7 @@ import (
 
 	tokenfactorytypes "github.com/terra-money/core/v2/x/tokenfactory/types"
 
-	alliancetypes "github.com/terra-money/alliance/x/alliance/types"
+	alliancetypes "github.com/terra-money/core/v2/x/alliance/types"
 	feesharetypes "github.com/terra-money/core/v2/x/feeshare/types"
 	liquidstakingtypes "github.com/terra-money/core/v2/x/liquidstaking/types"
 

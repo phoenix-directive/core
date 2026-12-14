@@ -1824,8 +1824,6 @@ github.com/petermattis/goid v0.0.0-20240813172612-4fcff4a6cae7/go.mod h1:pxMtw7c
 github.com/petermattis/goid v0.0.0-20250813065127-a731cc31b4fe/go.mod h1:pxMtw7cyUw6B2bRH0ZBANSPg+AoSud1I1iyJHI69jH4=
 github.com/petermattis/goid v0.0.0-20260330135022-df67b199bc81/go.mod h1:pxMtw7cyUw6B2bRH0ZBANSPg+AoSud1I1iyJHI69jH4=
 github.com/philhofer/fwd v1.0.0/go.mod h1:gk3iGcWd9+svBvR0sR+KPcfE+RNWozjowpeBVG3ZVNU=
-github.com/phoenix-directive/alliance v0.5.1 h1:dZ0HD6XuTAxjZSP9olhnL05hYr99VGmFGW0/0cnHMLA=
-github.com/phoenix-directive/alliance v0.5.1/go.mod h1:TJiDdvVAMghISHByhouewzEoHz8vH4u2zXufEZuGa/c=
 github.com/phoenix-directive/cosmos-sdk v0.53.7-terra.0 h1:2KrU6Te0zWLdTV6k2Lb1z8WqiObLHIdD8ZHBASlh7gI=
 github.com/phoenix-directive/cosmos-sdk v0.53.7-terra.0/go.mod h1:N6YuprhAabInbT3YGumGDKONbvPX5dNro7RjHvkQoKE=
 github.com/phpdave11/gofpdf v1.4.2/go.mod h1:zpO6xFn9yxo3YLyMvW8HcKWVdbNqgIfOOp2dXMnm1mY=

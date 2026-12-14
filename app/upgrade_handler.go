@@ -41,7 +41,7 @@ func (app *TerraApp) RegisterUpgradeHandlers() {
 	)
 	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
 		terraappconfig.Upgrade2_23_1,
-		v2_23_1.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
+		v2_23_1.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator(), app.Keepers),
 	)
 }
 
