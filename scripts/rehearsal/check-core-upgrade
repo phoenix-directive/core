@@ -20,7 +20,7 @@ args.add_argument("--contract", type=Path, help="wasmd queue.wasm fixture (defau
 options = args.parse_args()
 old, new = options.baseline.resolve(), options.candidate.resolve()
 chain = "pledgeway-m1-scheduled-fixture"
-height = 36
+height = 46
 contract = options.contract or Path(__file__).resolve().parents[2] / ".deps/wasmd/x/wasm/keeper/testdata/queue.wasm"
 code_checksum = hashlib.sha256(contract.read_bytes()).hexdigest()
 
@@ -191,8 +191,12 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     with node(old) as wait:
         wait(lambda: request("block?height=1"))
+        denom = f"factory/{account}/upgrade-test"
+        broadcast(old, wait, "tokenfactory", "create-denom", "upgrade-test")
+        broadcast(old, wait, "tokenfactory", "mint", f"1000000000{denom}")
         broadcast(old, wait, "wasm", "store", contract)
-        broadcast(old, wait, "wasm", "instantiate", "1", "{}", "--label", "m1-queue", "--no-admin")
+        broadcast(old, wait, "wasm", "instantiate", "1", "{}", "--label", "m1-queue",
+                  "--amount", f"100000000{denom}", "--no-admin")
         address, = query(old, "wasm", "list-contract-by-code", "1")["contracts"]
         broadcast(old, wait, "wasm", "execute", address, '{"enqueue":{"value":7}}')
         assert query(old, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 7}
@@ -229,10 +233,18 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         assert query(new, "interchainquery", "params") == icq
         assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 7}
+        assert query(new, "bank", "balance", address, denom)["balance"]["amount"] == "100000000"
+        broadcast(new, wait, "tokenfactory", "mint", f"123{denom}")
+        supply = query(new, "bank", "total-supply-of", denom)["amount"]
+        assert supply == {"amount": "1000000123", "denom": denom}
         stored = query(new, "wasm", "code-info", "1")
         assert stored["checksum"].lower() == code_checksum
         broadcast(new, wait, "wasm", "execute", address, '{"enqueue":{"value":5}}')
         assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 12}
+        broadcast(new, wait, "wasm", "store", contract)
+        assert query(new, "wasm", "code-info", "2")["checksum"].lower() == code_checksum
+        vm_version = cli(new, "query", "wasm", "libwasmvm-version")
+        assert vm_version == versions["github.com/CosmWasm/wasmvm/v3"].removeprefix("v"), vm_version
         rate_limits = query(new, "ratelimiting", "list-rate-limits")
         assert not rate_limits.get("rate_limits")
         # Liquid staking starts empty: no supply, no policy and so no eligible validator.
@@ -308,6 +320,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     "baseline_version": baseline_version,
                     "target_dependencies": expected,
                     "wasm_code_sha256": code_checksum,
+                    "wasmvm_version": vm_version,
+                    "tokenfactory_supply_after_mint": supply["amount"],
                     "wasm_sum_before_upgrade": 7,
                     "wasm_sum_after_execution": 12,
                     "applied_height": height,
