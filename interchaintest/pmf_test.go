@@ -3,6 +3,8 @@ package interchaintest
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 
 	math "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 )
 
 type PacketMetadata struct {
@@ -35,7 +38,7 @@ type ForwardMetadata struct {
 	RefundSequence *uint64       `json:"refund_sequence,omitempty"`
 }
 
-// TestPacketForwardMiddlewareRouter ensures the PFM module is set up properly and works as expected.
+// TestPMF exercises packet forwarding and governance-controlled IBC quotas on the middle chain.
 func TestPMF(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
@@ -51,6 +54,16 @@ func TestPMF(t *testing.T) {
 	)
 
 	baseCfg := config
+	// Leave enough time for the proposal/query/vote Docker commands on slower hosts.
+	genesis := append([]cosmos.GenesisKV{}, defaultGenesisKV...)
+	genesis = append(genesis, cosmos.GenesisKV{Key: "app_state.gov.params.voting_period", Value: "40s"})
+	baseCfg.ModifyGenesis = cosmos.ModifyGenesis(genesis)
+	// Allow testing a freshly built image without replacing the default image.
+	if tag := os.Getenv("PFM_IMAGE_TAG"); tag != "" {
+		image := Image
+		image.Version = tag
+		baseCfg.Images = []ibc.DockerImage{image}
+	}
 
 	// Set specific chain ids for each so they are their own unique networks
 	baseCfg.ChainID = chainID_A
@@ -65,7 +78,7 @@ func TestPMF(t *testing.T) {
 	baseCfg.ChainID = chainID_D
 	configD := baseCfg
 
-	// Create chain factory with multiple Juno individual networks.
+	// Start four independent Terra chains.
 	numVals := 1
 	numFullNodes := 0
 
@@ -240,7 +253,7 @@ func TestPMF(t *testing.T) {
 
 		transferTx, err := chainA.SendIBCTransfer(ctx, abChan.ChannelID, userA.KeyName(), transfer, ibc.TransferOptions{Memo: string(memo)})
 		require.NoError(t, err)
-		_, err = testutil.PollForAck(ctx, chainA, chainAHeight, chainAHeight+45, transferTx.Packet)
+		_, err = testutil.PollForAck(ctx, chainA, chainAHeight, chainAHeight+90, transferTx.Packet)
 		require.NoError(t, err)
 		err = testutil.WaitForBlocks(ctx, 2, chainA)
 		require.NoError(t, err)
@@ -274,5 +287,271 @@ func TestPMF(t *testing.T) {
 		require.Equal(t, transferAmount, firstHopEscrowBalance)
 		require.Equal(t, transferAmount, secondHopEscrowBalance)
 		require.Equal(t, transferAmount, thirdHopEscrowBalance)
+	})
+	if t.Failed() {
+		return
+	}
+
+	// The first transfer seeds B with A's voucher. Its supply is stable, unlike
+	// native uluna, so the quota snapshot and the expected flow are deterministic.
+	authority, err := chainB.GetGovernanceAddress(ctx)
+	require.NoError(t, err)
+	node := chainB.GetNode()
+	// Submit through the v11 daemon. The v8 test harness cannot unpack the new
+	// rate-limit messages inside a MsgSubmitProposal with its own tx codec.
+	passLimits := func(t *testing.T, add bool) {
+		t.Helper()
+		var messages []json.RawMessage
+		for _, limit := range []struct{ channel, send string }{
+			{baChan.ChannelID, "10"}, {bcChan.ChannelID, "5"},
+		} {
+			msg := map[string]string{
+				"@type":  "/ibc.applications.rate_limiting.v1.MsgRemoveRateLimit",
+				"signer": authority, "denom": firstHopIBCDenom, "channel_or_client_id": limit.channel,
+			}
+			if add {
+				msg["@type"] = "/ibc.applications.rate_limiting.v1.MsgAddRateLimit"
+				msg["max_percent_send"] = limit.send
+				msg["max_percent_recv"] = "10"
+				msg["duration_hours"] = "24"
+			}
+			raw, err := json.Marshal(msg)
+			require.NoError(t, err)
+			messages = append(messages, raw)
+		}
+		hash, err := node.SubmitProposal(ctx, userB.KeyName(), cosmos.TxProposalv1{
+			Messages: messages, Deposit: "550000000" + chainB.Config().Denom,
+			Title: "Change IBC transfer limits", Summary: "Test packet forwarding quotas",
+		})
+		require.NoError(t, err)
+		data, _, err := node.ExecQuery(ctx, "tx", hash)
+		require.NoError(t, err)
+		var result struct {
+			Events []struct {
+				Type       string
+				Attributes []struct{ Key, Value string }
+			}
+		}
+		require.NoError(t, json.Unmarshal(data, &result))
+		var id uint64
+		for _, event := range result.Events {
+			if event.Type != "submit_proposal" {
+				continue
+			}
+			for _, attr := range event.Attributes {
+				if attr.Key == "proposal_id" {
+					id, err = strconv.ParseUint(attr.Value, 10, 64)
+					require.NoError(t, err)
+				}
+			}
+		}
+		require.NotZero(t, id, "proposal ID missing from %s", data)
+		height, err := chainB.Height(ctx)
+		require.NoError(t, err)
+		require.NoError(t, chainB.VoteOnProposalAllValidators(ctx, id, cosmos.ProposalVoteYes))
+		_, err = cosmos.PollForProposalStatusV1(ctx, chainB, height, height+90, id, govv1.StatusPassed)
+		require.NoError(t, err)
+	}
+	checkLimitCount := func(t *testing.T, want int) {
+		t.Helper()
+		data, _, err := node.ExecQuery(ctx, "ratelimiting", "list-rate-limits")
+		require.NoError(t, err)
+		var result struct {
+			Limits []json.RawMessage `json:"rate_limits"`
+		}
+		require.NoError(t, json.Unmarshal(data, &result))
+		require.Len(t, result.Limits, want, "%s", data)
+	}
+	type flow struct {
+		Inflow       math.Int `json:"inflow"`
+		Outflow      math.Int `json:"outflow"`
+		ChannelValue math.Int `json:"channel_value"`
+	}
+	queryFlow := func(t *testing.T, channel string) flow {
+		t.Helper()
+		response, _, err := chainB.GetNode().ExecQuery(ctx, "ratelimiting", "rate-limit", channel, "--denom", firstHopIBCDenom)
+		require.NoError(t, err)
+		var limit struct {
+			Flow flow `json:"flow"`
+			Path struct {
+				Denom   string
+				Channel string `json:"channel_or_client_id"`
+			}
+			Quota struct {
+				Send  string `json:"max_percent_send"`
+				Recv  string `json:"max_percent_recv"`
+				Hours string `json:"duration_hours"`
+			}
+		}
+		require.NoError(t, json.Unmarshal(response, &limit))
+		require.Equal(t, firstHopIBCDenom, limit.Path.Denom)
+		require.Equal(t, channel, limit.Path.Channel)
+		wantSend := "10"
+		if channel == bcChan.ChannelID {
+			wantSend = "5"
+		}
+		require.Equal(t, wantSend, limit.Quota.Send)
+		require.Equal(t, "10", limit.Quota.Recv)
+		require.Equal(t, "24", limit.Quota.Hours)
+		require.True(t, limit.Flow.ChannelValue.Equal(transferAmount), "unexpected quota snapshot: %s", response)
+		return limit.Flow
+	}
+	assertFlows := func(t *testing.T, amount math.Int) {
+		t.Helper()
+		incoming := queryFlow(t, baChan.ChannelID)
+		outgoing := queryFlow(t, bcChan.ChannelID)
+		require.True(t, incoming.Inflow.Equal(amount), "incoming flow: %s != %s", incoming.Inflow, amount)
+		require.True(t, incoming.Outflow.IsZero())
+		require.True(t, outgoing.Outflow.Equal(amount), "outgoing flow: %s != %s", outgoing.Outflow, amount)
+		require.True(t, outgoing.Inflow.IsZero())
+	}
+	sendForward := func(t *testing.T, receiver string, amount math.Int, timeout time.Duration, retries *uint8) (ibc.Tx, int64) {
+		t.Helper()
+		memo, err := json.Marshal(PacketMetadata{Forward: &ForwardMetadata{
+			Receiver: receiver, Port: bcChan.PortID, Channel: bcChan.ChannelID,
+			Timeout: timeout, Retries: retries,
+		}})
+		require.NoError(t, err)
+		height, err := chainA.Height(ctx)
+		require.NoError(t, err)
+		tx, err := chainA.SendIBCTransfer(ctx, abChan.ChannelID, userA.KeyName(), ibc.WalletAmount{
+			Address: userB.FormattedAddress(), Denom: chainA.Config().Denom, Amount: amount,
+		}, ibc.TransferOptions{Memo: string(memo)})
+		require.NoError(t, err)
+		return tx, height
+	}
+	waitAckOn := func(t *testing.T, source *cosmos.CosmosChain, tx ibc.Tx, height int64, success bool) {
+		t.Helper()
+		ack, err := testutil.PollForAck(ctx, source, height, height+90, tx.Packet)
+		require.NoError(t, err)
+		// PollForAck finds the message in a block before its application state is
+		// necessarily committed. Wait before asserting refunds and flow counters.
+		require.NoError(t, testutil.WaitForBlocks(ctx, 2, chainA, chainB))
+		var response struct {
+			Result string `json:"result"`
+			Error  string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(ack.Acknowledgement, &response))
+		if success {
+			require.Empty(t, response.Error)
+			require.NotEmpty(t, response.Result)
+		} else {
+			require.NotEmpty(t, response.Error)
+		}
+	}
+
+	waitAck := func(t *testing.T, tx ibc.Tx, h int64, success bool) {
+		t.Helper()
+		waitAckOn(t, chainA, tx, h, success)
+	}
+	t.Run("governance adds channel quotas", func(t *testing.T) {
+		checkLimitCount(t, 0)
+		passLimits(t, true)
+		checkLimitCount(t, 2)
+		assertFlows(t, math.ZeroInt())
+	})
+	if t.Failed() {
+		return
+	}
+	forwardAmount := transferAmount.QuoRaw(100) // 1% of the quota snapshot
+	t.Run("forwarded success is counted on both B channels", func(t *testing.T) {
+		tx, height := sendForward(t, userC.FormattedAddress(), forwardAmount, time.Minute, nil)
+		waitAck(t, tx, height, true)
+		assertFlows(t, forwardAmount)
+		balance, err := chainC.GetBalance(ctx, userC.FormattedAddress(), secondHopIBCDenom)
+		require.NoError(t, err)
+		require.True(t, balance.Equal(forwardAmount))
+	})
+	if t.Failed() {
+		return
+	}
+
+	assertRefund := func(t *testing.T, send func() (ibc.Tx, int64)) {
+		t.Helper()
+		before, err := chainA.GetBalance(ctx, userA.FormattedAddress(), chainA.Config().Denom)
+		require.NoError(t, err)
+		tx, height := send()
+		waitAck(t, tx, height, false)
+		after, err := chainA.GetBalance(ctx, userA.FormattedAddress(), chainA.Config().Denom)
+		require.NoError(t, err)
+		require.True(t, before.Equal(after), "source funds were not refunded")
+		assertFlows(t, forwardAmount)
+	}
+	t.Run("destination error undoes forwarded inflow and outflow", func(t *testing.T) {
+		assertRefund(t, func() (ibc.Tx, int64) {
+			return sendForward(t, "invalid-receiver", forwardAmount, time.Minute, nil)
+		})
+	})
+	if t.Failed() {
+		return
+	}
+	t.Run("terminal forward timeout undoes inflow and outflow", func(t *testing.T) {
+		// Relay A->B but leave B->C unrelayed until its short timeout expires.
+		require.NoError(t, r.StopRelayer(ctx, eRep))
+		require.NoError(t, r.StartRelayer(ctx, eRep, pathAB))
+		assertRefund(t, func() (ibc.Tx, int64) {
+			noRetries := uint8(0)
+			tx, height := sendForward(t, userC.FormattedAddress(), forwardAmount, 5*time.Second, &noRetries)
+			require.NoError(t, testutil.WaitForBlocks(ctx, 8, chainA, chainB, chainC))
+			// The receive is asynchronous: retain its accounting until the final ack.
+			assertFlows(t, forwardAmount.MulRaw(2))
+			require.NoError(t, r.StopRelayer(ctx, eRep))
+			require.NoError(t, r.StartRelayer(ctx, eRep, pathAB, pathBC, pathCD))
+			return tx, height
+		})
+	})
+	if t.Failed() {
+		return
+	}
+	t.Run("forward cannot exceed B outbound quota", func(t *testing.T) {
+		assertRefund(t, func() (ibc.Tx, int64) {
+			// 1% already sent + 5% exceeds B->C's 5% send limit, but not A->B's 10% receive limit.
+			return sendForward(t, userC.FormattedAddress(), forwardAmount.MulRaw(5), time.Minute, nil)
+		})
+	})
+	t.Run("forward cannot exceed B inbound quota", func(t *testing.T) {
+		assertRefund(t, func() (ibc.Tx, int64) {
+			return sendForward(t, userC.FormattedAddress(), transferAmount.QuoRaw(10), time.Minute, nil)
+		})
+	})
+
+	if t.Failed() {
+		return
+	}
+	direct := func(t *testing.T, amount math.Int) (ibc.Tx, int64) {
+		t.Helper()
+		height, err := chainA.Height(ctx)
+		require.NoError(t, err)
+		tx, err := chainA.SendIBCTransfer(ctx, abChan.ChannelID, userA.KeyName(), ibc.WalletAmount{
+			Address: userB.FormattedAddress(), Denom: chainA.Config().Denom, Amount: amount,
+		}, ibc.TransferOptions{})
+		require.NoError(t, err)
+		return tx, height
+	}
+	t.Run("direct transfer isolates B inbound quota", func(t *testing.T) {
+		assertRefund(t, func() (ibc.Tx, int64) { return direct(t, transferAmount.QuoRaw(10)) })
+		tx, h := direct(t, forwardAmount)
+		waitAck(t, tx, h, true)
+		balance, err := chainB.GetBalance(ctx, userB.FormattedAddress(), firstHopIBCDenom)
+		require.NoError(t, err)
+		require.True(t, balance.Equal(forwardAmount))
+		require.True(t, queryFlow(t, baChan.ChannelID).Inflow.Equal(forwardAmount.MulRaw(2)))
+		height, err := chainB.Height(ctx)
+		require.NoError(t, err)
+		back, err := chainB.SendIBCTransfer(ctx, baChan.ChannelID, userB.KeyName(), ibc.WalletAmount{
+			Address: userA.FormattedAddress(), Denom: firstHopIBCDenom, Amount: forwardAmount,
+		}, ibc.TransferOptions{})
+		require.NoError(t, err)
+		waitAckOn(t, chainB, back, height, true)
+		require.True(t, queryFlow(t, baChan.ChannelID).Outflow.Equal(forwardAmount))
+	})
+	if t.Failed() {
+		return
+	}
+	t.Run("governance removes limits and the same transfer succeeds", func(t *testing.T) {
+		passLimits(t, false)
+		checkLimitCount(t, 0)
+		tx, h := direct(t, transferAmount.QuoRaw(10))
+		waitAck(t, tx, h, true)
 	})
 }
