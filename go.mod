@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	cosmossdk.io/api v1.1.0 // indirect
 	cosmossdk.io/client/v2 v2.11.0
-	cosmossdk.io/collections v1.4.0 // indirect
+	cosmossdk.io/collections v1.4.1 // indirect
 	cosmossdk.io/core v1.1.0
 	cosmossdk.io/depinject v1.2.1 // indirect
 	cosmossdk.io/errors v1.1.0
@@ -29,10 +29,7 @@ require (
 	github.com/cosmos/go-bip39 v1.0.0
 	github.com/cosmos/gogogateway v1.2.0 // indirect
 	github.com/cosmos/gogoproto v1.7.2
-	github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v10 v10.6.0
-	github.com/cosmos/ibc-apps/modules/ibc-hooks/v10 v10.0.0
 	github.com/cosmos/ibc-go/modules/capability v1.0.1
-	github.com/cosmos/ibc-go/v10 v10.7.0
 	github.com/cosmos/ledger-cosmos-go v1.0.1 // indirect
 	github.com/golang/protobuf v1.5.4
 	github.com/gorilla/mux v1.8.1
@@ -53,7 +50,6 @@ require (
 require (
 	cosmossdk.io/log/v2 v2.1.0
 	github.com/cosmos/cosmos-sdk/store/v2 v2.0.0
-	github.com/cosmos/ibc-apps/modules/rate-limiting/v10 v10.7.0
 	github.com/hashicorp/go-metrics v0.5.4
 )
 
