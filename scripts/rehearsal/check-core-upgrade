@@ -176,6 +176,12 @@ with tempfile.TemporaryDirectory() as tmp:
     doc["app_state"]["feeibc"]["fee_enabled_channels"] = [
         {"port_id": "icahost", "channel_id": "channel-7"}
     ]
+    # On v2.22.1 the packet-forward genesis map writes each value directly
+    # to the store. Field 1 set to "0" recreates the obsolete v7 zero-fee
+    # Params bytes (0a 01 30) at key 00 on chains that upgraded through v7.
+    doc["app_state"]["packetfowardmiddleware"]["in_flight_packets"]["\x00"] = {
+        "original_sender_address": "0"
+    }
     path.write_text(json.dumps(doc))
     path = home / "config/config.toml"
     path.write_text(

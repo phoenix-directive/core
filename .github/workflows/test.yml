@@ -25,6 +25,8 @@ jobs:
       - name: simulate
         run: |
           make simulate
+      - name: Test v2.23 upgrade migrations
+        run: go test -mod=readonly ./app/upgrades/v2.23
       - name: Test recovery lock
         run: |
           go test -mod=readonly ./app/recoverylock/... ./app/ante/...
