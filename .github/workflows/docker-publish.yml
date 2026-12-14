@@ -47,7 +47,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           images: |
             ghcr.io/${{ github.repository }}
+          # Two-part RC tags fail semver parsing. Publish them without moving latest.
           tags: |
+            type=raw,value=${{ github.ref_name }},enable=${{ github.ref_type == 'tag' }}
             type=sha
             type=edge,branch=test
             type=semver,pattern={{tag}}
@@ -60,6 +62,9 @@ jobs:
           context: .
           push: true
           file: Dockerfile
+          build-args: |
+            GIT_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
+            GIT_COMMIT=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           tags: ${{ env.DOCKER_METADATA_OUTPUT_TAGS }}
           labels: ${{ env.DOCKER_METADATA_OUTPUT_LABELS }}

@@ -10,8 +10,6 @@ FROM ${BASE_IMAGE} AS base
 
 FROM base AS builder-stage-1
 ARG GO_VERSION="1.27.5"
-ARG GIT_COMMIT
-ARG GIT_VERSION
 ARG TARGETARCH
 ARG GOOS=linux \
     GOARCH=$TARGETARCH
@@ -84,11 +82,16 @@ RUN --mount=type=bind,source=.deps,target=/go/src/app/.deps \
 
 ###############################################################################
 
-FROM builder-stage-1 as builder-stage-2
+FROM builder-stage-1 AS builder-stage-2
+ARG GIT_COMMIT=""
+ARG GIT_VERSION
 
 # Build app binary from the mounted source tree.
 RUN --mount=type=bind,target=/source \
     --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    version="${GIT_VERSION:-$(cat /source/PLEDGE_VERSION)}"; \
+    test -n "$version"; \
     go -C /source install \
         -mod=readonly \
         -tags "netgo,muslc" \
@@ -97,13 +100,15 @@ RUN --mount=type=bind,target=/source \
             '-L/go/src/mimalloc/build -lmimalloc -Wl,-z,muldefs -static-pie -z noexecstack' \
             -X github.com/cosmos/cosmos-sdk/version.Name='terrad' \
             -X github.com/cosmos/cosmos-sdk/version.AppName='terrad' \
-            -X github.com/cosmos/cosmos-sdk/version.Version=${GIT_VERSION} \
+            -X github.com/cosmos/cosmos-sdk/version.Version=${version} \
             -X github.com/cosmos/cosmos-sdk/version.Commit=${GIT_COMMIT} \
             -X github.com/cosmos/cosmos-sdk/version.BuildTags='netgo,muslc' \
         " \
         -buildmode=pie \
         -trimpath \
-        ./cmd/terrad
+        ./cmd/terrad; \
+    actual=$(/go/bin/terrad version); \
+    test "$actual" = "$version" || { echo "terrad version: expected '$version', got '$actual'" >&2; exit 1; }
 
 # Strip the RPATH/RUNPATH baked in by the external linker so the released
 # binary does not try to load libraries from build-time paths
