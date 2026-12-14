@@ -98,17 +98,21 @@ RUN --mount=type=bind,target=/source \
         -ldflags " \
             -w -s -linkmode=external -extldflags \
             '-L/go/src/mimalloc/build -lmimalloc -Wl,-z,muldefs -static-pie -z noexecstack' \
-            -X github.com/cosmos/cosmos-sdk/version.Name='terrad' \
-            -X github.com/cosmos/cosmos-sdk/version.AppName='terrad' \
+            -X github.com/cosmos/cosmos-sdk/version.Name=terrad \
+            -X github.com/cosmos/cosmos-sdk/version.AppName=terrad \
             -X github.com/cosmos/cosmos-sdk/version.Version=${version} \
             -X github.com/cosmos/cosmos-sdk/version.Commit=${GIT_COMMIT} \
-            -X github.com/cosmos/cosmos-sdk/version.BuildTags='netgo,muslc' \
+            -X github.com/cosmos/cosmos-sdk/version.BuildTags=netgo,muslc \
         " \
         -buildmode=pie \
         -trimpath \
         ./cmd/terrad; \
     actual=$(/go/bin/terrad version); \
-    test "$actual" = "$version" || { echo "terrad version: expected '$version', got '$actual'" >&2; exit 1; }
+    test "$actual" = "$version" || { echo "terrad version: expected '$version', got '$actual'" >&2; exit 1; }; \
+    metadata=$(/go/bin/terrad version --long); \
+    for field in 'name: terrad' 'server_name: terrad' 'build_tags: netgo,muslc'; do \
+        printf '%s\n' "$metadata" | grep -Fxq "$field" || { echo "terrad version --long: expected '$field'" >&2; exit 1; }; \
+    done
 
 # Strip the RPATH/RUNPATH baked in by the external linker so the released
 # binary does not try to load libraries from build-time paths
