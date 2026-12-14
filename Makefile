@@ -2,6 +2,15 @@
 
 BRANCH := $(shell git rev-parse --abbrev-ref HEAD)
 COMMIT := $(shell git log -1 --format='%H')
+# Use the HEAD commit timestamp; callers can override it for reproducible builds.
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
+UNAME_S := $(shell uname -s)
+# Release archives require GNU tar (brew install gnu-tar on macOS).
+ifeq ($(UNAME_S),Darwin)
+  TAR ?= gtar
+else
+  TAR ?= tar
+endif
 LEDGER_ENABLED ?= true
 BINDIR ?= $(GOPATH)/bin
 BUILDDIR ?= $(CURDIR)/build
@@ -153,7 +162,21 @@ build-linux-with-shared-library:
 	docker cp temp:/lib/libwasmvm.so $(BUILDDIR)/
 	docker rm temp
 
-build-release-amd64: deps go.sum $(BUILDDIR)/
+check-release-tar:
+	@$(TAR) --version 2>/dev/null | grep -q 'GNU tar' || { \
+		echo "Error: release archives require GNU tar (TAR=$(TAR))." >&2; \
+		if [ "$(UNAME_S)" = "Darwin" ]; then \
+			echo "Install it with: brew install gnu-tar" >&2; \
+		else \
+			echo "Install GNU tar and set TAR to its executable." >&2; \
+		fi; \
+		exit 1; \
+	}
+
+.PHONY: check-release-tar
+
+build-release-amd64: check-release-tar deps go.sum
+	mkdir -p "$(BUILDDIR)/release"
 	$(DOCKER) buildx create --name core-builder || true
 	$(DOCKER) buildx use core-builder
 	$(DOCKER) buildx build \
@@ -167,11 +190,15 @@ build-release-amd64: deps go.sum $(BUILDDIR)/
 	$(DOCKER) rm -f core-builder || true
 	$(DOCKER) create -ti --name core-builder core:local-amd64
 	$(DOCKER) cp core-builder:/usr/local/bin/terrad $(BUILDDIR)/release/terrad
-	tar -czvf $(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar.gz -C $(BUILDDIR)/release/ terrad
+	$(TAR) --format=ustar --sort=name --numeric-owner --owner=0 --group=0 \
+		--mode=0755 --mtime="@$(SOURCE_DATE_EPOCH)" \
+		-cf "$(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar" -C "$(BUILDDIR)/release/" terrad
+	gzip -n -9 -f "$(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar"
 	rm $(BUILDDIR)/release/terrad
 	$(DOCKER) rm -f core-builder
 
-build-release-arm64: deps go.sum $(BUILDDIR)/
+build-release-arm64: check-release-tar deps go.sum
+	mkdir -p "$(BUILDDIR)/release"
 	$(DOCKER) buildx create --name core-builder  || true
 	$(DOCKER) buildx use core-builder 
 	$(DOCKER) buildx build \
@@ -185,7 +212,10 @@ build-release-arm64: deps go.sum $(BUILDDIR)/
 	$(DOCKER) rm -f core-builder || true
 	$(DOCKER) create -ti --name core-builder core:local-arm64
 	$(DOCKER) cp core-builder:/usr/local/bin/terrad $(BUILDDIR)/release/terrad 
-	tar -czvf $(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar.gz -C $(BUILDDIR)/release/ terrad 
+	$(TAR) --format=ustar --sort=name --numeric-owner --owner=0 --group=0 \
+		--mode=0755 --mtime="@$(SOURCE_DATE_EPOCH)" \
+		-cf "$(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar" -C "$(BUILDDIR)/release/" terrad
+	gzip -n -9 -f "$(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar"
 	rm $(BUILDDIR)/release/terrad
 	$(DOCKER) rm -f core-builder
 
