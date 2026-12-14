@@ -1,0 +1,40 @@
+--- a/app/app.go
++++ b/app/app.go
+@@ -72,7 +72,7 @@
+ 		panic(err)
+ 	}
+ 
+-	DefaultNodeHome = filepath.Join(userHomeDir, "."+terraappconfig.AppName)
++	DefaultNodeHome = filepath.Join(userHomeDir, ".pledged")
+ }
+ 
+ // TerraApp extends an ABCI application, but with most of its parameters exported.
+--- a/cmd/terrad/root.go
++++ b/cmd/terrad/root.go
+@@ -93,11 +93,12 @@
+ 		WithInput(os.Stdin).
+ 		WithAccountRetriever(types.AccountRetriever{}).
+ 		WithHomeDir(terraapp.DefaultNodeHome).
+-		WithViper("TERRA")
++		WithChainID("pledgeway-rehearsal-1").
++		WithViper("PLEDGED")
+ 
+ 	rootCmd := &cobra.Command{
+-		Use:   "terrad",
+-		Short: "Terra Core App (https://www.terra.money)",
++		Use:   "pledged",
++		Short: "Pledgeway Terra rehearsal client and node",
+ 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+ 			// set the default command outputs
+ 			cmd.SetOut(cmd.OutOrStdout())
+--- a/cmd/terrad/main.go
++++ b/cmd/terrad/main.go
+@@ -12,7 +12,7 @@
+ func main() {
+ 	rootCmd, _ := NewRootCmd()
+ 
+-	if err := svrcmd.Execute(rootCmd, "", terraapp.DefaultNodeHome); err != nil {
++	if err := svrcmd.Execute(rootCmd, "PLEDGED", terraapp.DefaultNodeHome); err != nil {
+ 		fmt.Fprintln(rootCmd.OutOrStdout(), err)
+ 		os.Exit(1)
+ 	}

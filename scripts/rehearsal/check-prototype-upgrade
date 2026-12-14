@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Upgrade a chain that holds xLUNA prototype deposits and run the full module on the imported pool.
+
+The baseline is a build of the deposit-only prototype (branch v2.23 before the
+module replaced it). The fixture stakes through the prototype, sends coins to
+the pool account, votes the v2.23.1 upgrade and restarts on the candidate.
+It then checks that the pool, the receipts and the roster were imported, and
+that the imported pool takes a deposit, closes an exit batch and pays it.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("prototype", type=Path)
+args.add_argument("candidate", type=Path)
+options = args.parse_args()
+old, new = options.prototype.resolve(), options.candidate.resolve()
+chain = "xluna-prototype-upgrade-fixture"
+upgrade = "v2.23.1"
+authority = "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n"
+unsolicited = 777
+locked = 1000
+
+
+def local_address():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"tcp://127.0.0.1:{sock.getsockname()[1]}"
+
+
+rpc, p2p = local_address(), local_address()
+while rpc == p2p:
+    p2p = local_address()
+
+
+def cli(binary, *argv):
+    call = subprocess.run([binary, *argv, "--home", home], capture_output=True, text=True)
+    if call.returncode:
+        raise RuntimeError(call.stderr[-2000:])
+    return call.stdout.strip()
+
+
+def query(binary, *argv):
+    return json.loads(cli(binary, "q", *argv, "--node", rpc, "-o", "json"))
+
+
+def request(path):
+    with urlopen(rpc.replace("tcp:", "http:") + "/" + path, timeout=2) as response:
+        return json.load(response).get("result", {})
+
+
+def height():
+    return int(request("status")["sync_info"]["latest_block_height"])
+
+
+@contextmanager
+def node(binary):
+    log = home / (binary.name + str(time.monotonic_ns()) + ".log")
+    with log.open("w") as file:
+        proc = subprocess.Popen(
+            [binary, "start", "--home", home, "--rpc.laddr", rpc, "--p2p.laddr", p2p, "--p2p.pex=false",
+             "--grpc.enable=false", "--grpc-web.enable=false", "--api.enable=false", "--minimum-gas-prices", "0uluna"],
+            stdout=file, stderr=file)
+    try:
+        def wait(check):
+            for _ in range(360):
+                try:
+                    result = check()
+                    if result:
+                        return result
+                except (OSError, KeyError):
+                    pass
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+            raise RuntimeError(log.read_text()[-2400:])
+
+        yield wait
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(30)
+
+
+def broadcast(binary, wait, module, *argv, expected_error=None):
+    r = json.loads(cli(binary, "tx", module, *argv, "--from", "v", "--keyring-backend", "test", "--node", rpc,
+                       "--chain-id", chain, "--gas", "8000000", "-y", "-o", "json"))
+    tx = None
+    if r["code"]:
+        failure = r["raw_log"]
+    else:
+        tx = wait(lambda: request("tx?hash=0x" + r["txhash"]))
+        failure = tx["tx_result"]["log"] if tx["tx_result"]["code"] else None
+    if expected_error:
+        assert failure and expected_error in failure, (expected_error, failure)
+    elif failure:
+        raise ValueError(failure)
+    return tx
+
+
+def balance(binary, address, denom):
+    return int(query(binary, "bank", "balance", address, denom)["balance"]["amount"])
+
+
+def supply(binary):
+    return int(query(binary, "bank", "total-supply-of", "uxluna")["amount"]["amount"])
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp) / "fixture"
+    cli(old, "init", "fixture", "--chain-id", chain)
+    cli(old, "keys", "add", "v", "--keyring-backend", "test", "--output", "json")
+    account = cli(old, "keys", "show", "v", "-a", "--keyring-backend", "test")
+    operator = cli(old, "keys", "show", "v", "-a", "--bech", "val", "--keyring-backend", "test")
+    cli(old, "genesis", "add-genesis-account", account, "300000000uluna")
+    cli(old, "genesis", "gentx", "v", "100000000uluna", "--keyring-backend", "test", "--chain-id", chain)
+    cli(old, "genesis", "collect-gentxs")
+    path = home / "config/genesis.json"
+    doc = json.loads(path.read_text())
+    doc["app_state"]["gov"]["params"].update(voting_period="10s", expedited_voting_period="5s")
+    # 70 seconds over the default 7 entries gives the module a 10 second epoch.
+    doc["app_state"]["staking"]["params"]["unbonding_time"] = "70s"
+    doc["app_state"]["liquidstaking"] = {"enabled": True, "targets": [{"validator": operator, "weight": 1}]}
+    path.write_text(json.dumps(doc))
+    path = home / "config/config.toml"
+    path.write_text(path.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "1s"')
+                    .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""'))
+
+    with node(old) as wait:
+        wait(lambda: request("block?height=1"))
+        # Two prototype deposits a few blocks apart: the second is priced after rewards.
+        broadcast(old, wait, "liquidstaking", "stake", "5000000uluna", "1", "100000")
+        first = height()
+        wait(lambda: height() >= first + 4)
+        broadcast(old, wait, "liquidstaking", "stake", "1000000uluna", "1", "100000")
+        pool_address = query(old, "liquidstaking", "params")["pool_address"]
+        # The pool account accepts transfers. The prototype never counted them as backing.
+        broadcast(old, wait, "bank", "send", account, pool_address, f"{unsolicited}uluna")
+        before = {
+            "supply": supply(old),
+            "held": balance(old, account, "uxluna"),
+            "delegated": int(query(old, "staking", "delegation", pool_address, operator)
+                             ["delegation_response"]["balance"]["amount"]),
+            "pool_cash": balance(old, pool_address, "uluna"),
+        }
+        assert before["supply"] == before["held"] and 5_000_000 < before["supply"] < 6_000_000, before
+        assert before["delegated"] >= 6_000_000 and before["pool_cash"] == unsolicited, before
+        at = height() + 18
+        proposal = {
+            "messages": [{"@type": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade", "authority": authority,
+                          "plan": {"name": upgrade, "height": str(at), "info": "Import the xLUNA prototype"}}],
+            "metadata": "", "deposit": "10000000uluna", "title": "Upgrade the fixture",
+            "summary": "Replace the prototype with the liquid staking module", "expedited": False,
+        }
+        file = home / "proposal.json"
+        file.write_text(json.dumps(proposal))
+        broadcast(old, wait, "gov", "submit-proposal", file)
+        broadcast(old, wait, "gov", "vote", "1", "yes")
+        wait(lambda: (home / "data/upgrade-info.json").exists())
+
+    with node(new) as wait:
+        wait(lambda: request(f"block?height={at + 1}"))
+        assert int(query(new, "upgrade", "applied", upgrade)["height"]) == at
+        pool = query(new, "liquidstaking", "pool")
+        assert pool["delegator_address"] == pool_address
+        assert not pool["pause"].get("paused"), pool["pause"]
+
+        # The receipts and the delegation are where they were. The locked shares are the only new receipts.
+        assert balance(new, account, "uxluna") == before["held"]
+        assert supply(new) == before["supply"] + locked
+        assert int(pool["supply"]) == before["supply"] + locked
+        assert int(pool["accounting"]["supply"]) == before["supply"] + locked
+        assert int(pool["accounting"]["locked_shares"]) == locked
+        assert balance(new, pool_address, "uxluna") == locked
+        assert int(pool["backing"]) == before["delegated"], (pool["backing"], before)
+        # The unsolicited balance left the delegator account for the rewards account.
+        assert balance(new, pool_address, "uluna") == 0
+        assert int(pool["pending_rewards"]) >= unsolicited, pool["pending_rewards"]
+
+        # The roster is revision 1, scheduled for the first boundary. If that boundary has not come yet
+        # there is no eligible validator and a deposit is refused.
+        policy = query(new, "liquidstaking", "policy")
+        weights = ((policy.get("active") or {}).get("weights") or
+                   [w for r in policy.get("scheduled", []) for w in r["weights"]])
+        assert weights == [{"validator": operator, "weight": "1"}], policy
+        wait(lambda: (query(new, "liquidstaking", "policy").get("active") or {}).get("version") == "1")
+
+        # The first deposit settles before it prices: what accrued under the prototype and the
+        # unsolicited balance enter the price first, so the depositor takes none of it.
+        tx = broadcast(new, wait, "liquidstaking", "deposit", "2000000uluna", "0", "--operation-id", "import-1")
+        checkpoint = query(new, "liquidstaking", "checkpoints")["checkpoints"][-1]
+        assert checkpoint["height"] == tx["height"] and checkpoint["trigger"] == "deposit", checkpoint
+        assert int(checkpoint["backing_after"]) >= before["delegated"] + unsolicited, checkpoint
+        minted = balance(new, account, "uxluna") - before["held"]
+        expected = 2_000_000 * int(checkpoint["supply_after"]) // int(checkpoint["backing_after"])
+        assert abs(minted - expected) <= 1, (minted, expected)
+        # The holders gave up the value of the locked shares between them and nothing else.
+        given_up = locked * int(checkpoint["backing_after"]) // int(checkpoint["supply_after"])
+        assert given_up <= locked + 1, given_up
+        assert balance(new, pool_address, "uluna") == 0
+
+        # An exit closes. The close burns shares, which the prototype's account was not permitted to do.
+        batch = query(new, "liquidstaking", "batches")["open_batch_id"]
+        broadcast(new, wait, "liquidstaking", "redeem", "1000000")
+        closed = wait(lambda: (lambda b: b["status"] == "BATCH_STATUS_UNBONDING" and b)(
+            query(new, "liquidstaking", "batch", batch)["batch"]))
+        value = 1_000_000 * int(closed["backing_at_close"]) // int(closed["supply_at_close"])
+        assert closed["shares"] == "1000000" and int(closed["principal"]) == value, closed
+        assert supply(new) == before["supply"] + locked + minted - 1_000_000
+        steps = query(new, "liquidstaking", "epoch")["last_report"]["steps"]
+        assert all(s.get("ok") for s in steps), steps
+
+        matured = wait(lambda: (lambda b: b["status"] == "BATCH_STATUS_CLAIMABLE" and b)(
+            query(new, "liquidstaking", "batch", batch)["batch"]))
+        paid_before = balance(new, account, "uluna")
+        broadcast(new, wait, "liquidstaking", "claim", batch)
+        paid = balance(new, account, "uluna") - paid_before
+        assert paid == int(matured["proceeds"]) == int(closed["principal"]), (paid, matured)
+        pool = query(new, "liquidstaking", "pool")
+        assert not pool["pause"].get("paused"), pool["pause"]
+        print(json.dumps({
+            "upgrade": upgrade, "applied_height": at, "before": before,
+            "after_import": {"supply": before["supply"] + locked, "locked_shares": locked,
+                             "backing": before["delegated"]},
+            "value_of_locked_shares": given_up,
+            "first_deposit": {"minted": minted, "settled_backing": checkpoint["backing_after"],
+                              "settled_supply": checkpoint["supply_after"]},
+            "exit_batch": {k: matured[k] for k in ("id", "shares", "principal", "proceeds")},
+            "claim_paid": paid,
+            "pool": {"backing": pool["backing"], "supply": pool["supply"], "rate": pool["rate"]},
+        }))

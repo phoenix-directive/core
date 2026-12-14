@@ -1,0 +1,678 @@
+syntax = "proto3";
+package phoenix.liquidstaking.v1;
+
+import "amino/amino.proto";
+import "cosmos_proto/cosmos.proto";
+import "gogoproto/gogo.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/terra-money/core/v2/x/liquidstaking/types";
+
+// Params are the governed limits of the module. Every amount is in base units.
+message Params {
+  option (amino.name) = "liquidstaking/Params";
+
+  // min_initial_deposit is the smallest deposit accepted while supply is zero.
+  string min_initial_deposit = 1 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // min_locked_shares of the first deposit stay in module custody for good.
+  string min_locked_shares = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // max_deposit_targets bounds the validators one deposit may delegate to.
+  uint32 max_deposit_targets = 3;
+  // 4 was settlement_interval. Every deposit settles rewards before it
+  // prices, so there is no interval to set.
+  reserved 4;
+  reserved "settlement_interval";
+  // max_epoch_mint_bps limits shares minted between two boundaries to this
+  // fraction of the supply at the earlier boundary.
+  uint32 max_epoch_mint_bps = 5;
+  // max_epoch_mint_floor is the absolute allowance that applies when the
+  // fraction above is smaller, so a new pool can grow.
+  string max_epoch_mint_floor = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // max_pool_share_bps caps the module's delegations as a fraction of total
+  // bonded stake. A deposit or donation that would exceed it is refused.
+  uint32 max_pool_share_bps = 7;
+  // max_tracked_validators bounds the validators the module follows: every
+  // one with a target, a delegation, an unbonding entry of a batch or an
+  // unexpired departed-stake entry. A policy revision that would add a
+  // validator beyond it is refused.
+  uint32 max_tracked_validators = 8;
+  // boundary_step_gas is the gas meter given to each epoch boundary step.
+  uint64 boundary_step_gas = 9;
+  // completion_retry_threshold is the number of failed completions after
+  // which an entry is retried only every completion_retry_interval blocks.
+  uint32 completion_retry_threshold = 10;
+  uint32 completion_retry_interval = 11;
+  // max_claims_per_tx bounds the records one claim message may pay.
+  uint32 max_claims_per_tx = 12;
+  // entry_margin is how many places inside the active-set size, ranked by
+  // outside stake, a validator without a target must be to receive one.
+  uint32 entry_margin = 13;
+  // max_validator_pool_share_bps is the largest share of the module's
+  // delegations one validator may hold. 10000 sets no ceiling.
+  uint32 max_validator_pool_share_bps = 14;
+  // max_validator_network_share_bps is the largest share of bonded consensus
+  // power, counting every delegator, at which a validator may still receive
+  // stake from the module. 10000 sets no ceiling.
+  uint32 max_validator_network_share_bps = 15;
+  // module_redelegation_cooldown locks stake a validator received by module
+  // redelegation, counted from the cutoff of the plan that moved it.
+  google.protobuf.Duration module_redelegation_cooldown = 16
+      [(gogoproto.stdduration) = true, (gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+  // movement_deadband_bps is the deviation from target, as a share of the
+  // module's delegations, below which a position is left alone.
+  uint32 movement_deadband_bps = 17;
+  // max_validator_movement_bps caps the gross stake the module adds to one
+  // validator in an epoch, and separately the gross stake it redelegates
+  // away, as a share of bonded stake at the cutoff. 10000 sets no cap.
+  uint32 max_validator_movement_bps = 18;
+  // max_epoch_movement_bps caps the total redelegated in an epoch, as a
+  // share of bonded stake at the cutoff. 10000 sets no cap.
+  uint32 max_epoch_movement_bps = 19;
+  // movement_page_size is the number of redelegations one block executes.
+  // Zero disables module redelegation.
+  uint32 movement_page_size = 20;
+  // max_departed_entries bounds the departed-stake entries kept, and so
+  // the work a slash can cause. A page that would exceed it is refused.
+  uint32 max_departed_entries = 21;
+  // liability_reserve_bps is the governed floor of the reserve fraction:
+  // delegations must stay above this share of departed stake.
+  uint32 liability_reserve_bps = 22;
+  // allocation_page_size is the number of redemption records one block
+  // divides a closed batch over.
+  uint32 allocation_page_size = 23;
+  // exclude_stake_from_governance switches how the stake the module
+  // delegates counts in a governance tally. While false, it counts as any
+  // delegation whose delegator did not vote: a validator that votes carries
+  // it, and it is part of the bonded total that quorum is measured against.
+  // While true it is not counted at all: no validator votes with it and it
+  // is left out of that total. A tally uses the value in force when the
+  // proposal's voting period ends.
+  bool exclude_stake_from_governance = 24;
+  // deposits_disabled is governance's switch for new deposits. While true a
+  // deposit is refused. Redemptions, claims, donations, settlement and the
+  // module's scheduled work go on. MsgSetParams sets it from its enabled
+  // field. It is separate from the automatic pause, which the module sets
+  // itself when an invariant fails.
+  bool deposits_disabled = 25;
+  // operation_retention_blocks is the number of blocks past its deadline
+  // that the module keeps the record of a deposit's operation ID. Until
+  // then a repeat of the same deposit under the same ID returns the stored
+  // result. Afterwards the record is removed, and a repeat is refused
+  // because its deadline has passed. The record of a deposit that named no
+  // deadline is never removed: nothing else would stop its repeat.
+  uint64 operation_retention_blocks = 26;
+}
+
+// ValidatorWeight is one row of a policy revision's weight table.
+message ValidatorWeight {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  uint64 weight = 2;
+}
+
+// IssuanceParams is what MsgSetParams carries: the deposit switch and, the
+// first time only, the roster.
+message IssuanceParams {
+  // enabled opens deposits when true and switches them off when false.
+  bool enabled = 1;
+  // targets configures the roster while the module has none. Afterwards it
+  // must be empty or repeat the current roster: MsgAddValidator and
+  // MsgRemoveValidator change a roster that exists.
+  repeated ValidatorWeight targets = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// PrototypeParams is the whole state of the deposit-only prototype
+// (pledge.liquidstaking.v1, consensus version 1): its issuance switch and its
+// fixed roster. It is read once, by the migration that imports that state.
+message PrototypeParams {
+  bool enabled = 1;
+  repeated ValidatorWeight targets = 2 [(gogoproto.nullable) = false];
+}
+
+// PolicyRevision is a versioned weight table that takes effect at the
+// boundary that opens first_epoch. It is never retroactive.
+message PolicyRevision {
+  uint64 version = 1;
+  uint64 first_epoch = 2;
+  repeated ValidatorWeight weights = 3 [(gogoproto.nullable) = false];
+  // max_commission_rate is the commission ceiling gate. A validator charging
+  // more receives no target and no stake. Empty means no ceiling.
+  string max_commission_rate = 4 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// EpochState is the schedule and the per-epoch counters.
+message EpochState {
+  uint64 number = 1;
+  google.protobuf.Timestamp next_boundary = 2 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  // supply_at_boundary is the receipt supply when this epoch opened.
+  string supply_at_boundary = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // minted is the shares minted since this epoch opened.
+  string minted = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // active_revision is the version of the policy in force, zero if none.
+  uint64 active_revision = 5;
+  // eligible is the weight table of validators that passed the eligibility
+  // check at this epoch's cutoff.
+  repeated ValidatorWeight eligible = 6 [(gogoproto.nullable) = false];
+}
+
+// StepResult records one boundary step.
+message StepResult {
+  string step = 1;
+  bool ok = 2;
+  string reason = 3;
+  uint64 gas_used = 4;
+}
+
+// BoundaryReport records what the boundary that opened an epoch did.
+message BoundaryReport {
+  uint64 epoch = 1;
+  int64 height = 2;
+  google.protobuf.Timestamp time = 3 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  repeated StepResult steps = 4 [(gogoproto.nullable) = false];
+}
+
+// SettlementState is the time of the last successful settlement.
+message SettlementState {
+  google.protobuf.Timestamp last_time = 1 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  int64 last_height = 2;
+  uint64 last_checkpoint = 3;
+}
+
+// ValidatorAmount is an amount attributed to one validator.
+message ValidatorAmount {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  string amount = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// Checkpoint records one settlement so its rate step can be reconstructed.
+message Checkpoint {
+  uint64 id = 1;
+  int64 height = 2;
+  google.protobuf.Timestamp time = 3 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  // trigger is "bootstrap", "boundary" or "deposit".
+  string trigger = 4;
+  repeated ValidatorAmount withdrawn = 5 [(gogoproto.nullable) = false];
+  repeated ValidatorAmount delegated = 6 [(gogoproto.nullable) = false];
+  string backing_before = 7 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string backing_after = 8 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string supply_before = 9 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string supply_after = 10 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// BatchStatus is the stage of an exit batch.
+enum BatchStatus {
+  option (gogoproto.goproto_enum_prefix) = false;
+
+  // BATCH_STATUS_UNSPECIFIED is invalid.
+  BATCH_STATUS_UNSPECIFIED = 0;
+  // BATCH_STATUS_OPEN accepts and cancels redemption requests.
+  BATCH_STATUS_OPEN = 1;
+  // BATCH_STATUS_UNBONDING has burned its shares and waits for its entries.
+  BATCH_STATUS_UNBONDING = 2;
+  // BATCH_STATUS_CLAIMABLE has a completion receipt for every entry.
+  BATCH_STATUS_CLAIMABLE = 3;
+}
+
+// Batch is one epoch's exits.
+message Batch {
+  uint64 id = 1;
+  BatchStatus status = 2;
+  // shares is the queued shares while open and the burned shares once closed.
+  string shares = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // principal is the amount undelegated for the batch at close.
+  string principal = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // proceeds is the sum of the completion receipts so far.
+  string proceeds = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // paid is the amount already paid to recipients.
+  string paid = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  uint32 pending_entries = 7;
+  uint64 closed_epoch = 8;
+  int64 closed_height = 9;
+  google.protobuf.Timestamp closed_time = 10 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  string backing_at_close = 11 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string supply_at_close = 12 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// RedemptionRecord is one recipient's position in a batch. While the batch is
+// open only shares is set. At close the record receives the half-open
+// interval of the batch principal that it is paid from.
+message RedemptionRecord {
+  uint64 batch_id = 1;
+  string recipient = 2 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string shares = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string principal_start = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string principal_end = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  bool paid = 6;
+  string paid_amount = 7 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// Allocation is the progress of dividing a closed batch over its records.
+// It exists from the close until the last record is written. Until then the
+// batch pays no claim and the next batch does not close.
+message Allocation {
+  uint64 batch_id = 1;
+  // queued, closing and principal are the batch's totals at its close: the
+  // shares its records held, the shares that closed and their value.
+  string queued = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string closing = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string principal = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // cursor is the last recipient written, empty before the first.
+  bytes cursor = 5;
+  // seen and closed are the queued and the closed shares of the records
+  // written so far.
+  string seen = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string closed = 7 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // records counts the records written so far.
+  uint64 records = 8;
+}
+
+// UnbondingEntry is one native undelegation owned by a batch.
+message UnbondingEntry {
+  uint64 unbonding_id = 1;
+  uint64 batch_id = 2;
+  string validator = 3 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  int64 creation_height = 4;
+  string principal = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  google.protobuf.Timestamp completion_time = 6 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  // attempts counts failed completions. last_error keeps the latest reason.
+  uint32 attempts = 7;
+  string last_error = 8;
+  int64 next_attempt_height = 9;
+}
+
+// CompletionReceipt proves that one unbonding entry was paid to the claims
+// account exactly once.
+message CompletionReceipt {
+  uint64 unbonding_id = 1;
+  uint64 batch_id = 2;
+  string validator = 3 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  int64 creation_height = 4;
+  string balance = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  int64 height = 6;
+}
+
+// OperationRecord binds a deposit operation ID to its request and result.
+// If the deposit named a deadline, the record is removed
+// operation_retention_blocks after it.
+message OperationRecord {
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string operation_id = 2;
+  bytes request_hash = 3;
+  string minted_shares = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  int64 height = 5;
+  string locked_shares = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // deadline_height is the deposit's deadline, zero if it named none.
+  int64 deadline_height = 7;
+}
+
+// PauseState stops deposits and donations until governance clears it.
+// Position is the module's own record of one delegation. The invariant check
+// compares it with x/staking.
+message Position {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  // shares is the sum of what the module's delegations and undelegations
+  // added and removed.
+  string shares = 2 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+  // rate is the validator's tokens per share when last checked. It falls only
+  // when the validator is slashed.
+  string rate = 3 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// Accounting holds the totals the module maintains from its own operations.
+message Accounting {
+  // supply is shares minted less shares burned by the module.
+  string supply = 1 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // escrowed_shares are queued for exit and not yet burned.
+  string escrowed_shares = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // locked_shares stay in the module permanently.
+  string locked_shares = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // unpaid_proceeds are completed exit proceeds not yet claimed.
+  string unpaid_proceeds = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // departed_stake is the remaining balance of all departed-stake entries.
+  string departed_stake = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+message PauseState {
+  bool paused = 1;
+  string reason = 2;
+  int64 height = 3;
+}
+
+// Move is one planned redelegation.
+message Move {
+  string source = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  string destination = 2 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  string amount = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MovementState is the redelegation plan of the current epoch and what has
+// been executed of it. A new boundary discards it and plans again.
+message MovementState {
+  uint64 epoch = 1;
+  google.protobuf.Timestamp cutoff_time = 2 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  // cutoff_bonded is bonded stake at the cutoff, the base of the movement caps.
+  string cutoff_bonded = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  repeated Move moves = 4 [(gogoproto.nullable) = false];
+  // cursor is the index of the next move to execute.
+  uint32 cursor = 5;
+  // pages counts executed pages. It is the page sequence of departed entries.
+  uint64 pages = 6;
+  // moved is the total redelegated in this epoch.
+  string moved = 7 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // skipped counts moves that could not be executed.
+  uint32 skipped = 8;
+  // last_skip_reason keeps the latest reason a move was skipped.
+  string last_skip_reason = 9;
+}
+
+// ValidatorFlow is the gross stake the module added to and redelegated away
+// from one validator in the current epoch.
+message ValidatorFlow {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  string incoming = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string outgoing = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// DepartedEntry records stake that left a validator by module redelegation.
+// It stays liable for a slash of that validator for one unbonding period.
+message DepartedEntry {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  int64 creation_height = 2;
+  uint64 sequence = 3;
+  google.protobuf.Timestamp creation_time = 4 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  string initial_balance = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string remaining_balance = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // expiry_time is creation time plus the unbonding time then in force.
+  google.protobuf.Timestamp expiry_time = 7 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  // arrival_units is what first left, in the units of the validator's
+  // arrival record when it left: the amount divided by the arrival scale
+  // then in force. A settlement cancels arrived stake against departed
+  // stake in these units, so stake that came and went cancels exactly,
+  // whatever slashes the validator has taken since.
+  string arrival_units = 8 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// ChargedInfraction marks a slash already billed to departed stake.
+message ChargedInfraction {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  int64 infraction_height = 2;
+  int32 reason = 3;
+  google.protobuf.Timestamp expiry_time = 4 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  string charged = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string burned = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // arrived and departed are what the module had added to the validator and
+  // moved away from it since the infraction. Only the stake that was there
+  // at the infraction is liable, so the two are netted.
+  string arrived = 7 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string departed = 8 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // sheltered is arrived stake still at the validator that was moved away
+  // before the validator's tokens were burned. unsheltered is arrived stake
+  // no other validator could take, which shared the slash.
+  string sheltered = 9 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string unsheltered = 10 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // unbonding_exempt is arrived stake that had since been undelegated and
+  // was left out of the slash of the module's unbonding entries.
+  string unbonding_exempt = 11 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// ArrivalEntry records that the module added stake to a validator in a
+// block, by deposit, compounding or redelegation. cumulative is everything
+// the module has added to the validator through that block, in the units
+// the validator's ArrivalBase describes, so the amount added since any
+// height is the difference of two entries times the base's scale.
+message ArrivalEntry {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  int64 height = 2;
+  string cumulative = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  google.protobuf.Timestamp expiry_time = 4 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+}
+
+// ArrivalBase is where a validator's arrival entries start. cumulative is
+// the total at the last entry removed after it expired.
+//
+// A slash of the validator shrinks the stake that earlier arrivals brought.
+// scale is what one recorded unit is worth now: it starts at one and each
+// slash multiplies it by the fraction of the validator's tokens that slash
+// left. An arrival is recorded as its amount divided by the scale in force,
+// so the stake added since a height, at today's value, is the difference
+// of two entries times scale. Arrivals before floor_height are not counted
+// at all; the floor is raised only when slashes have taken scale to nearly
+// nothing, and scale then starts again at one.
+message ArrivalBase {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  string cumulative = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  int64 floor_height = 3;
+  string scale = 4 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// StakeLock is stake a validator received by module redelegation that may
+// not be redelegated again before unlock_time.
+message StakeLock {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  google.protobuf.Timestamp unlock_time = 2 [(gogoproto.stdtime) = true, (gogoproto.nullable) = false];
+  string amount = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}

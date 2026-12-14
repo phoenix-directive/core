@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Change the xLUNA roster and the deposit switch by governance on a running node.
+
+  check-xluna-roster build/terrad
+
+One validator signs alone and three idle validators hold an ordinary
+delegator's stake. The module starts with no roster. Six proposals then pass
+through real voting periods, each voted by the delegator:
+
+  1. MsgSetParams gives the module its first roster, validators 0 and 1
+  2. MsgAddValidator adds validators 2 and 3, with weights 1 and 2
+  3. MsgRemoveValidator removes validators 0 and 1
+  4. MsgSetParams switches deposits off
+  5. MsgSetParams switches them on again
+  6. MsgSetParams with a different roster, which must fail
+
+After each roster change the module moves its stake by its own paged
+redelegation, and the fixture waits for the delegations x/staking reports to
+match the weights. The outside checker follows every block.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+sys.dont_write_bytecode = True
+import xluna_audit  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("binary", type=Path)
+args = parser.parse_args()
+binary = args.binary.resolve()
+
+LUNA = 1_000_000
+GOV = "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n"
+DEPOSIT = 3_000 * LUNA
+IDLE, IDLE_STAKE = 3, 1_000 * LUNA
+
+
+def coin(amount):
+    return {"denom": "uluna", "amount": str(amount)}
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def trial(home):
+    chain = "xluna-roster"
+
+    def cli(*cmd):
+        result = subprocess.run([binary, *cmd, "--home", home], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f"{cmd[:3]}: {result.stderr[-1200:]}")
+        return result.stdout.strip()
+
+    def address(raw, kind):
+        return re.search(rf"Bech32 {kind}: (\S+)", cli("debug", "addr", raw.hex()))[1]
+
+    cli("init", "roster-fixture", "--chain-id", chain)
+    cli("keys", "add", "delegator", "--keyring-backend", "test", "--output", "json")
+    wallet = cli("keys", "show", "delegator", "-a", "--keyring-backend", "test")
+    cli("genesis", "add-genesis-account", wallet, f"{1_000_000 * LUNA}uluna")
+    path = home / "config/genesis.json"
+    genesis = json.loads(path.read_bytes())
+    state = genesis["app_state"]
+    staking, bank = state["staking"], state["bank"]
+    local_pub = base64.b64decode(json.loads(cli("comet", "show-validator"))["key"])
+    operators, total_bond = [], 0
+    for i in range(IDLE + 1):
+        # The first validator signs alone and holds quorum. The rest never run.
+        pub = local_pub
+        if i:
+            pem = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519"])
+            pub = subprocess.check_output(["openssl", "pkey", "-pubout", "-outform", "DER"], input=pem)[-32:]
+        raw = hashlib.sha256(pub).digest()[:20]
+        operator, consensus = address(raw, "Val"), address(raw, "Con")
+        state["slashing"]["signing_infos"].append({"address": consensus, "validator_signing_info": {
+            "address": consensus, "start_height": "0", "index_offset": "0",
+            "jailed_until": "1970-01-01T00:00:00Z", "tombstoned": False, "missed_blocks_counter": "0"}})
+        stake = 1_000_000 * LUNA if i == 0 else IDLE_STAKE
+        total_bond += stake
+        shares = f"{stake}.000000000000000000"
+        staking["validators"].append({
+            "operator_address": operator,
+            "consensus_pubkey": {"@type": "/cosmos.crypto.ed25519.PubKey", "key": base64.b64encode(pub).decode()},
+            "status": "BOND_STATUS_BONDED", "tokens": str(stake), "delegator_shares": shares,
+            "description": {"moniker": f"validator-{i}"}, "unbonding_height": "0",
+            "unbonding_time": "1970-01-01T00:00:00Z", "min_self_delegation": "1",
+            "commission": {"commission_rates": {"rate": "0", "max_rate": "1", "max_change_rate": "1"},
+                           "update_time": "1970-01-01T00:00:00Z"},
+        })
+        staking["delegations"].append({"delegator_address": wallet, "validator_address": operator, "shares": shares})
+        operators.append(operator)
+    bonded_pool = address(hashlib.sha256(b"bonded_tokens_pool").digest()[:20], "Acc")
+    bank["balances"].append({"address": bonded_pool, "coins": [coin(total_bond)]})
+    bank["supply"] = [coin(1_000_000 * LUNA + total_bond)]
+
+    # An epoch is one seventh of the unbonding period: ten seconds. The
+    # module has no roster: governance gives it one.
+    staking["params"]["unbonding_time"] = "70s"
+    state["gov"]["params"].update(voting_period="8s", expedited_voting_period="4s")
+    module = state["liquidstaking"]
+    module["params"].update(max_pool_share_bps=10000, movement_page_size=4, movement_deadband_bps=0,
+                            module_redelegation_cooldown="0s")
+    assert not module.get("revisions"), module.get("revisions")
+    # The idle validators are never slashed for downtime here.
+    state["slashing"]["params"].update(signed_blocks_window="1000000")
+    path.write_text(json.dumps(genesis))
+
+    cfg = home / "config/config.toml"
+    cfg.write_text(cfg.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "500ms"')
+                   .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""'))
+    rpc, peer = port(), port()
+    while rpc == peer:
+        peer = port()
+    endpoint = f"tcp://127.0.0.1:{rpc}"
+    log_path = home / "node.log"
+    with log_path.open("w") as log:
+        proc = subprocess.Popen([binary, "start", "--home", home, "--rpc.laddr", endpoint,
+                                 "--p2p.laddr", f"tcp://127.0.0.1:{peer}", "--p2p.pex=false",
+                                 "--api.enable=false", "--grpc.enable=false", "--grpc-web.enable=false",
+                                 "--minimum-gas-prices", "0uluna"], stdout=log, stderr=log)
+
+    def rpc_get(path):
+        with urlopen(f"http://127.0.0.1:{rpc}/{path}", timeout=4) as r:
+            return json.load(r).get("result")
+
+    def wait(check, seconds=120):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                break
+            try:
+                value = check()
+                if value:
+                    return value
+            except (URLError, TimeoutError):
+                pass
+            time.sleep(0.25)
+        text = log_path.read_text()
+        at = text.find("panic:")
+        raise RuntimeError(text[at:at + 1500] if at >= 0 else f"timed out; {text[-1500:]}")
+
+    def query(*cmd):
+        return json.loads(cli("q", *cmd, "--node", endpoint, "-o", "json"))
+
+    def height():
+        return int(rpc_get("status")["sync_info"]["latest_block_height"])
+
+    def send(*cmd, refused=None):
+        result = json.loads(cli("tx", *cmd, "--node", endpoint, "--chain-id", chain, "--from", "delegator",
+                                "--keyring-backend", "test", "--gas", "3000000", "--fees", "0uluna", "-y", "-o", "json"))
+        assert result["code"] == 0, result["raw_log"]
+        tx = wait(lambda: rpc_get("tx?hash=0x" + result["txhash"]))["tx_result"]
+        if refused:
+            assert tx["code"] != 0 and refused in tx["log"], tx["log"]
+        else:
+            assert tx["code"] == 0, tx["log"]
+
+    proposals = []
+
+    def govern(title, message, expect="PASSED"):
+        number = len(proposals) + 1
+        file = home / "proposal.json"
+        file.write_text(json.dumps({"messages": [dict(message, authority=GOV)], "metadata": title,
+                                    "deposit": f"{10 * LUNA}uluna", "title": title, "summary": title, "expedited": False}))
+        send("gov", "submit-proposal", str(file))
+        send("gov", "vote", str(number), "yes")
+
+        def ended():
+            proposal = query("gov", "proposal", str(number))
+            proposal = proposal.get("proposal") or proposal
+            if proposal["status"] in ("PROPOSAL_STATUS_PASSED", "PROPOSAL_STATUS_REJECTED", "PROPOSAL_STATUS_FAILED"):
+                return proposal
+        proposal = wait(ended)
+        status = proposal["status"].removeprefix("PROPOSAL_STATUS_")
+        assert status == expect, (title, status, proposal.get("failed_reason"))
+        proposals.append({"number": number, "title": title, "status": status,
+                          "failed_reason": proposal.get("failed_reason", "")})
+        return proposal
+
+    def weights(*pairs):
+        return [{"validator": operators[i], "weight": str(w)} for i, w in pairs]
+
+    def active():
+        return int((query("liquidstaking", "policy").get("active") or {}).get("version", 0))
+
+    def held():
+        rows = query("staking", "delegations", delegator, "--page-limit", "200")["delegation_responses"]
+        return {row["delegation"]["validator_address"]: int(row["balance"]["amount"]) for row in rows}
+
+    def spread(*pairs):
+        """The module's stake is divided by these weights, to within 1%, and is nowhere else."""
+        want = {operators[i]: w for i, w in pairs}
+        total_weight = sum(want.values())
+
+        def there():
+            now = held()
+            total = sum(now.values())
+            if not total or set(now) != set(want):
+                return None
+            if all(abs(now[o] * total_weight - total * w) * 100 <= total * total_weight for o, w in want.items()):
+                return [now.get(o, 0) for o in operators]
+        return wait(there)
+
+    def switch():
+        return bool(query("liquidstaking", "params")["params"].get("deposits_disabled", False))
+
+    def deposit(amount, **how):
+        send("liquidstaking", "deposit", f"{amount}uluna", "1", **how)
+
+    try:
+        wait(lambda: rpc_get("block?height=2"))
+        delegator = query("liquidstaking", "pool")["delegator_address"]
+        deposit(LUNA, refused="no eligible validator")
+        assert switch() is False
+
+        # 1. The first roster comes from MsgSetParams.
+        set_params = "/phoenix.liquidstaking.v1.MsgSetParams"
+        govern("Configure the roster", {"@type": set_params, "params": {"enabled": True, "targets": weights((0, 1), (1, 1))}})
+        wait(lambda: active() == 1)
+        deposit(DEPOSIT)
+        first = spread((0, 1), (1, 1))
+
+        # 2. Two validators join at once, with weights 1 and 2.
+        govern("Add two validators", {"@type": "/phoenix.liquidstaking.v1.MsgAddValidator",
+                                      "validators": weights((2, 1), (3, 2))})
+        wait(lambda: active() == 2)
+        second = spread((0, 1), (1, 1), (2, 1), (3, 2))
+
+        # 3. Two validators leave at once.
+        govern("Remove two validators", {"@type": "/phoenix.liquidstaking.v1.MsgRemoveValidator",
+                                         "validators": [operators[0], operators[1]]})
+        wait(lambda: active() == 3)
+        third = spread((2, 1), (3, 2))
+
+        # 4 and 5. Governance switches deposits off and on. An exit does not
+        # depend on the switch.
+        govern("Switch deposits off", {"@type": set_params, "params": {"enabled": False, "targets": []}})
+        assert switch() is True
+        deposit(LUNA, refused="switched off")
+        send("liquidstaking", "redeem", str(LUNA))
+        govern("Switch deposits on", {"@type": set_params, "params": {"enabled": True, "targets": []}})
+        assert switch() is False
+        deposit(LUNA)
+
+        # 6. Once there is a roster, MsgSetParams cannot change it.
+        failed = govern("Change the roster with the wrong message",
+                        {"@type": set_params, "params": {"enabled": False, "targets": weights((0, 1))}}, expect="FAILED")
+        assert "MsgAddValidator" in failed.get("failed_reason", ""), failed.get("failed_reason")
+        assert switch() is False and active() == 3
+
+        pool = query("liquidstaking", "pool")
+        assert not pool["pause"].get("paused"), pool["pause"]
+        audit = xluna_audit.Auditor(binary, endpoint).audit(2, height())
+        assert not audit["violations"], audit["violations"]
+        return {"audited_blocks": audit["blocks"], "audit_warnings": audit["warnings"], "proposals": proposals,
+                "held_after_first_roster": first, "held_after_adding_two": second, "held_after_removing_two": third,
+                "backing": int(pool["backing"]), "supply": int(pool["supply"])}
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(30)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    print(json.dumps(trial(Path(directory))), flush=True)

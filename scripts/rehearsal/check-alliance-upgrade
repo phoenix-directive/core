@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Carry pending Alliance redelegations through the v2.23 upgrade.
+
+A v2.22.1 chain creates an Alliance and a redelegation, and is exported. A
+second v2.22.1 chain starts from that export, the way Pledge-1 starts from an
+export of Phoenix-1, and makes one more redelegation of its own. It then votes
+the upgrade. The candidate has to migrate both records, keep the redelegation
+lock, and complete them when they mature.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("baseline", type=Path)
+args.add_argument("candidate", type=Path)
+options = args.parse_args()
+old, new = options.baseline.resolve(), options.candidate.resolve()
+chain = "pledgeway-alliance-source"
+denom = "ualliance"
+authority = "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n"
+
+
+def local_address():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"tcp://127.0.0.1:{sock.getsockname()[1]}"
+
+
+rpc, p2p, api = local_address(), local_address(), local_address()
+while len({rpc, p2p, api}) < 3:
+    p2p, api = local_address(), local_address()
+
+
+def cli(binary, *argv, at=None):
+    call = subprocess.run([binary, *argv, "--home", at or home], capture_output=True, text=True)
+    if call.returncode:
+        raise RuntimeError(call.stderr[-2000:])
+    return call.stdout.strip()
+
+
+def query(binary, *argv):
+    return json.loads(cli(binary, "q", *argv, "--node", rpc, "-o", "json"))
+
+
+def request(path):
+    with urlopen(rpc.replace("tcp:", "http:") + "/" + path, timeout=2) as response:
+        return json.load(response).get("result", {})
+
+
+def rest(path):
+    with urlopen(api.replace("tcp:", "http:") + path, timeout=2) as response:
+        return json.load(response)
+
+
+@contextmanager
+def node(binary):
+    log = home / (binary.name + str(time.monotonic_ns()) + ".log")
+    with log.open("w") as file:
+        proc = subprocess.Popen(
+            [binary, "start", "--home", home, "--rpc.laddr", rpc, "--p2p.laddr", p2p, "--p2p.pex=false",
+             "--grpc.enable=false", "--grpc-web.enable=false", "--api.enable=true", "--api.address", api,
+             "--minimum-gas-prices", "0uluna"],
+            stdout=file, stderr=file)
+    try:
+
+        def wait(check, tries=240):
+            for _ in range(tries):
+                try:
+                    result = check()
+                    if result:
+                        return result
+                except (OSError, KeyError):
+                    pass
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+            raise RuntimeError(log.read_text()[-1800:])
+
+        yield wait
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(30)
+
+
+def broadcast(binary, wait, module, *argv, expected_error=None):
+    r = json.loads(cli(binary, "tx", module, *argv, "--from", "v", "--keyring-backend", "test", "--node", rpc,
+                       "--chain-id", chain, "--gas", "8000000", "-y", "-o", "json"))
+    if r["code"]:
+        failure = r["raw_log"]
+    else:
+        tx = wait(lambda: request("tx?hash=0x" + r["txhash"]))
+        failure = tx["tx_result"]["log"] if tx["tx_result"]["code"] else None
+    if expected_error:
+        assert failure and expected_error in failure, (expected_error, failure)
+    elif failure:
+        raise ValueError(failure)
+    return r["txhash"]
+
+
+def propose(binary, wait, number, message, title):
+    file = home / "proposal.json"
+    file.write_text(json.dumps({"messages": [message], "metadata": "", "deposit": "10000000uluna",
+                                "title": title, "summary": title, "expedited": False}))
+    broadcast(binary, wait, "gov", "submit-proposal", file)
+    broadcast(binary, wait, "gov", "vote", str(number), "yes")
+
+
+def height():
+    return int(request("status")["sync_info"]["latest_block_height"])
+
+
+def pending():
+    found = rest("/terra/alliances/redelegations/" + account)["redelegations"]
+    return sorted((r["src_validator_address"], r["dst_validator_address"], r["balance"]["amount"]) for r in found)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp) / "fixture"
+    baseline_version = cli(old, "version")
+    if baseline_version != "v2.22.1" and not baseline_version.startswith("v2.22.1-"):
+        raise ValueError(f"expected v2.22.1 baseline, got {baseline_version!r}")
+
+    # The second validator only has to exist as a redelegation destination. It
+    # never signs, so the signing window is made too long for it to be jailed.
+    spare = Path(tmp) / "spare"
+    cli(old, "init", "spare", "--chain-id", chain, at=spare)
+    spare_key = cli(old, "tendermint", "show-validator", at=spare)
+    cli(old, "init", "fixture", "--chain-id", chain)
+    for name, funds in (("v", f"300000000uluna,1000000{denom}"), ("w", "10000000uluna")):
+        cli(old, "keys", "add", name, "--keyring-backend", "test", "--output", "json")
+        address = cli(old, "keys", "show", name, "-a", "--keyring-backend", "test")
+        cli(old, "genesis", "add-genesis-account", address, funds)
+    account = cli(old, "keys", "show", "v", "-a", "--keyring-backend", "test")
+    cli(old, "genesis", "gentx", "v", "100000000uluna", "--keyring-backend", "test", "--chain-id", chain)
+    cli(old, "genesis", "gentx", "w", "1000000uluna", "--keyring-backend", "test", "--chain-id", chain,
+        "--pubkey", spare_key, "--moniker", "spare", "--output-document", home / "config/gentx/gentx-spare.json")
+    cli(old, "genesis", "collect-gentxs")
+    path = home / "config/genesis.json"
+    doc = json.loads(path.read_text())
+    doc["app_state"]["gov"]["params"].update(voting_period="10s", expedited_voting_period="5s")
+    # Long enough for a redelegation to stay pending across the export, the
+    # second chain and the upgrade.
+    doc["app_state"]["staking"]["params"]["unbonding_time"] = "150s"
+    doc["app_state"]["slashing"]["params"]["signed_blocks_window"] = "100000"
+    path.write_text(json.dumps(doc))
+    config = home / "config/config.toml"
+    config.write_text(config.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "1s"')
+                      .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""'))
+
+    with node(old) as wait:
+        wait(lambda: request("block?height=1"))
+        source, = [v["operator_address"] for v in query(old, "staking", "validators")["validators"]
+                   if v["description"]["moniker"] != "spare"]
+        destination, = [v["operator_address"] for v in query(old, "staking", "validators")["validators"]
+                        if v["description"]["moniker"] == "spare"]
+        propose(old, wait, 1, {
+            "@type": "/alliance.alliance.MsgCreateAlliance", "authority": authority, "denom": denom,
+            "reward_weight": "0.1", "take_rate": "0", "reward_change_rate": "1", "reward_change_interval": "0s",
+            "reward_weight_range": {"min": "0", "max": "1"}}, "Create the rehearsal Alliance")
+        wait(lambda: query(old, "alliance", "alliances")["alliances"])
+        broadcast(old, wait, "alliance", "delegate", source, f"1000000{denom}")
+        broadcast(old, wait, "alliance", "redelegate", source, destination, f"600000{denom}")
+        exported_at = height()
+        wait(lambda: height() > exported_at)
+
+    # Start a second chain from the export of the first, as Pledge-1 does.
+    export = Path(tmp) / "export.json"
+    cli(old, "export", "--output-document", export)
+    doc = json.loads(export.read_text())
+    imported = doc["app_state"]["alliance"]["redelegations"]
+    assert [r["redelegation"]["balance"]["amount"] for r in imported] == ["600000"], imported
+    chain = "pledgeway-alliance-fixture"
+    doc["chain_id"] = chain
+    cli(old, "tendermint", "unsafe-reset-all")
+    path.write_text(json.dumps(doc))
+    cli(old, "genesis", "validate")
+    first = int(doc["initial_height"])
+    proposal_id = int(doc["app_state"]["gov"]["starting_proposal_id"])
+
+    with node(old) as wait:
+        wait(lambda: request(f"block?height={first}"))
+        # One redelegation made on this chain, next to the imported one.
+        broadcast(old, wait, "alliance", "redelegate", source, destination, f"300000{denom}")
+        upgrade_height = height() + 25
+        propose(old, wait, proposal_id, {
+            "@type": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade", "authority": authority,
+            "plan": {"name": "v2.23", "height": str(upgrade_height), "info": "Alliance redelegation fixture"}},
+            "Upgrade the fixture")
+        wait(lambda: (home / "data/upgrade-info.json").exists())
+
+    with node(new) as wait:
+        wait(lambda: request(f"block?height={upgrade_height + 1}"))
+        assert int(query(new, "upgrade", "applied", "v2.23")["height"]) == upgrade_height
+        # Both records came through, once each, with their source validator.
+        expected = [(source, destination, "300000"), (source, destination, "600000")]
+        migrated = wait(pending)
+        assert migrated == expected, migrated
+        delegation = query(new, "alliance", "delegation", account, destination, denom)["delegation"]
+        assert delegation["balance"]["amount"] == "900000", delegation
+        # The lock on redelegating onward from the destination still holds.
+        broadcast(new, wait, "alliance", "redelegate", destination, source, f"1000{denom}",
+                  expected_error="already in progress")
+        # Both mature and are removed, which releases the lock.
+        wait(lambda: not pending(), tries=480)
+        broadcast(new, wait, "alliance", "redelegate", destination, source, f"1000{denom}")
+        after = wait(pending)
+        assert after == [(destination, source, "1000")], after
+        print(json.dumps({
+            "baseline_version": baseline_version,
+            "source_chain_export_height": exported_at,
+            "imported_redelegations": [r["redelegation"]["balance"] for r in imported],
+            "upgrade_height": upgrade_height,
+            "migrated_redelegations": [{"source": s, "destination": d, "amount": a} for s, d, a in migrated],
+            "lock_held_after_upgrade": True,
+            "completed_after_maturity": True,
+            "redelegation_after_completion": [{"source": s, "destination": d, "amount": a} for s, d, a in after],
+        }))

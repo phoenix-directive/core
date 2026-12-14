@@ -1,0 +1,302 @@
+diff --git a/x/staking/keeper/keeper.go b/x/staking/keeper/keeper.go
+index 9fdcba7..83e7364 100644
+--- a/x/staking/keeper/keeper.go
++++ b/x/staking/keeper/keeper.go
+@@ -32,6 +32,12 @@ type Keeper struct {
+ 	authority             string
+ 	validatorAddressCodec addresscodec.Codec
+ 	consensusAddressCodec addresscodec.Codec
++
++	// moduleStaker is the one delegator allowed to use InstantRedelegate and
++	// BurnDelegation. settler settles, in Slash, the stake that delegator
++	// moved to or from the slashed validator.
++	moduleStaker sdk.AccAddress
++	settler      types.MovedStakeSettler
+ }
+ 
+ // NewKeeper creates a new staking Keeper instance
+diff --git b/x/staking/keeper/module_stake.go b/x/staking/keeper/module_stake.go
+new file mode 100644
+index 0000000..89024a6
+--- /dev/null
++++ b/x/staking/keeper/module_stake.go
+@@ -0,0 +1,130 @@
++package keeper
++
++import (
++	"bytes"
++	"context"
++	"errors"
++
++	"cosmossdk.io/math"
++
++	sdk "github.com/cosmos/cosmos-sdk/types"
++	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
++	"github.com/cosmos/cosmos-sdk/x/staking/types"
++)
++
++// SetModuleStaker names the one delegator that may use InstantRedelegate and
++// BurnDelegation, and the keeper that settles, in Slash, the stake that
++// delegator moved to or from the slashed validator. It can be set once.
++// Every other delegator keeps the native rules and code paths.
++func (k *Keeper) SetModuleStaker(delegator sdk.AccAddress, settler types.MovedStakeSettler) {
++	if k.moduleStaker != nil {
++		panic("cannot set the module staker twice")
++	}
++	if len(delegator) == 0 || settler == nil {
++		panic("the module staker needs a delegator and a settler")
++	}
++	k.moduleStaker = delegator
++	k.settler = settler
++}
++
++// isModuleStaker reports whether a delegator address string names the
++// module staker.
++func (k Keeper) isModuleStaker(delegator string) bool {
++	addr, err := k.authKeeper.AddressCodec().StringToBytes(delegator)
++	return err == nil && len(k.moduleStaker) > 0 && bytes.Equal(addr, k.moduleStaker)
++}
++
++func (k Keeper) requireModuleStaker(delAddr sdk.AccAddress) error {
++	if len(k.moduleStaker) == 0 || !bytes.Equal(k.moduleStaker, delAddr) {
++		return sdkerrors.ErrUnauthorized.Wrap("only the module staker may use this staking path")
++	}
++	return nil
++}
++
++// InstantRedelegate moves the module staker's shares from one validator to
++// another in one call. It writes no redelegation record, applies neither the
++// receiving-redelegation restriction nor the entry limit, and imposes no wait
++// on the destination stake: the calling module keeps its own record of the
++// departed stake and its own cooldown.
++//
++// Everything else is BeginRedelegation: the source is unbonded with the
++// native hooks and share conversion, the tokens change pool when the two
++// validators differ in status, and the destination is delegated to with the
++// native hooks and share conversion. It returns the tokens moved and the
++// destination shares created.
++func (k Keeper) InstantRedelegate(
++	ctx context.Context, delAddr sdk.AccAddress, valSrcAddr, valDstAddr sdk.ValAddress, sharesAmount math.LegacyDec,
++) (math.Int, math.LegacyDec, error) {
++	if err := k.requireModuleStaker(delAddr); err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	if bytes.Equal(valSrcAddr, valDstAddr) {
++		return math.ZeroInt(), math.LegacyZeroDec(), types.ErrSelfRedelegation
++	}
++
++	dstValidator, err := k.GetValidator(ctx, valDstAddr)
++	if errors.Is(err, types.ErrNoValidatorFound) {
++		return math.ZeroInt(), math.LegacyZeroDec(), types.ErrBadRedelegationDst
++	} else if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++
++	srcValidator, err := k.GetValidator(ctx, valSrcAddr)
++	if errors.Is(err, types.ErrNoValidatorFound) {
++		return math.ZeroInt(), math.LegacyZeroDec(), types.ErrBadRedelegationSrc
++	} else if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++
++	returnAmount, err := k.Unbond(ctx, delAddr, valSrcAddr, sharesAmount)
++	if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	if returnAmount.IsZero() {
++		return math.ZeroInt(), math.LegacyZeroDec(), types.ErrTinyRedelegationAmount
++	}
++
++	sharesCreated, err := k.Delegate(ctx, delAddr, returnAmount, srcValidator.GetStatus(), dstValidator, false)
++	if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	return returnAmount, sharesCreated, nil
++}
++
++// BurnDelegation removes up to amount of the module staker's stake at one
++// validator and burns it. It is how the module pays the charge for stake it
++// had moved away from a slashed validator. The stake leaves through the
++// native unbond, with its hooks and share conversion, and the tokens are
++// burned from the pool the validator's status keeps them in, as Slash burns
++// them. It returns the tokens burned and the shares removed.
++func (k Keeper) BurnDelegation(
++	ctx context.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress, amount math.Int,
++) (math.Int, math.LegacyDec, error) {
++	if err := k.requireModuleStaker(delAddr); err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	validator, err := k.GetValidator(ctx, valAddr)
++	if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	shares, err := k.ValidateUnbondAmount(ctx, delAddr, valAddr, amount)
++	if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	bonded := validator.IsBonded()
++	burned, err := k.Unbond(ctx, delAddr, valAddr, shares)
++	if err != nil {
++		return math.ZeroInt(), math.LegacyZeroDec(), err
++	}
++	if burned.IsPositive() {
++		if bonded {
++			err = k.burnBondedTokens(ctx, burned)
++		} else {
++			err = k.burnNotBondedTokens(ctx, burned)
++		}
++		if err != nil {
++			return math.ZeroInt(), math.LegacyZeroDec(), err
++		}
++	}
++	return burned, shares, nil
++}
+diff --git a/x/staking/keeper/slash.go b/x/staking/keeper/slash.go
+index f13130c..c06ef18 100644
+--- a/x/staking/keeper/slash.go
++++ b/x/staking/keeper/slash.go
+@@ -35,6 +35,12 @@ import (
+ //	Infraction was committed at the current height or at a past height,
+ //	but not at a height in the future
+ func (k Keeper) Slash(ctx context.Context, consAddr sdk.ConsAddress, infractionHeight, power int64, slashFactor math.LegacyDec) (math.Int, error) {
++	return k.slash(ctx, consAddr, infractionHeight, power, slashFactor, types.Infraction_INFRACTION_UNSPECIFIED)
++}
++
++// slash is Slash with the infraction reason, which identifies the settlement
++// of stake the module staker moved to or from the validator.
++func (k Keeper) slash(ctx context.Context, consAddr sdk.ConsAddress, infractionHeight, power int64, slashFactor math.LegacyDec, infraction types.Infraction) (math.Int, error) {
+ 	logger := k.Logger(ctx)
+ 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+ 
+@@ -105,6 +111,28 @@ func (k Keeper) Slash(ctx context.Context, consAddr sdk.ConsAddress, infractionH
+ 		)
+ 
+ 	case infractionHeight < sdkCtx.BlockHeight():
++		// Settle the module staker's instant redelegations first. Stake it
++		// moved away since the infraction left no redelegation record, so
++		// it is charged here and the charge comes off what the delegators
++		// still here pay. Stake it added since the infraction was not here
++		// to commit it: the module moves that stake away before the burn,
++		// and names how much of it has since been undelegated.
++		exemptUnbonding := math.ZeroInt()
++		if k.settler != nil {
++			charged, exempt, err := k.settler.SettleMovedStake(ctx, operatorAddress, infractionHeight, slashFactor, infraction)
++			if err != nil {
++				return math.NewInt(0), err
++			}
++			remainingSlashAmount = remainingSlashAmount.Sub(charged)
++			exemptUnbonding = exempt
++			// The settlement changes the module staker's delegations,
++			// which may include one to this validator. Read it again.
++			validator, err = k.GetValidator(ctx, operatorAddress)
++			if err != nil {
++				return math.NewInt(0), err
++			}
++		}
++
+ 		// Iterate through unbonding delegations from slashed validator
+ 		unbondingDelegations, err := k.GetUnbondingDelegationsFromValidator(ctx, operatorAddress)
+ 		if err != nil {
+@@ -112,7 +140,12 @@ func (k Keeper) Slash(ctx context.Context, consAddr sdk.ConsAddress, infractionH
+ 		}
+ 
+ 		for _, unbondingDelegation := range unbondingDelegations {
+-			amountSlashed, err := k.SlashUnbondingDelegation(ctx, unbondingDelegation, infractionHeight, slashFactor)
++			var amountSlashed math.Int
++			if exemptUnbonding.IsPositive() && k.isModuleStaker(unbondingDelegation.DelegatorAddress) {
++				amountSlashed, exemptUnbonding, err = k.slashUnbondingDelegation(ctx, unbondingDelegation, infractionHeight, slashFactor, exemptUnbonding)
++			} else {
++				amountSlashed, err = k.SlashUnbondingDelegation(ctx, unbondingDelegation, infractionHeight, slashFactor)
++			}
+ 			if err != nil {
+ 				return math.ZeroInt(), err
+ 			}
+@@ -205,8 +238,8 @@ func (k Keeper) Slash(ctx context.Context, consAddr sdk.ConsAddress, infractionH
+ 
+ // SlashWithInfractionReason slashes a validator using the validator's current
+ // consensus address. The infraction reason is required by Interchain Security.
+-func (k Keeper) SlashWithInfractionReason(ctx context.Context, consAddr sdk.ConsAddress, infractionHeight, power int64, slashFactor math.LegacyDec, _ types.Infraction) (math.Int, error) {
+-	return k.Slash(ctx, consAddr, infractionHeight, power, slashFactor)
++func (k Keeper) SlashWithInfractionReason(ctx context.Context, consAddr sdk.ConsAddress, infractionHeight, power int64, slashFactor math.LegacyDec, infraction types.Infraction) (math.Int, error) {
++	return k.slash(ctx, consAddr, infractionHeight, power, slashFactor, infraction)
+ }
+ 
+ // Jail jails a validator by its current consensus address.
+@@ -240,6 +273,16 @@ func (k Keeper) Unjail(ctx context.Context, consAddr sdk.ConsAddress) error {
+ func (k Keeper) SlashUnbondingDelegation(ctx context.Context, unbondingDelegation types.UnbondingDelegation,
+ 	infractionHeight int64, slashFactor math.LegacyDec,
+ ) (totalSlashAmount math.Int, err error) {
++	totalSlashAmount, _, err = k.slashUnbondingDelegation(ctx, unbondingDelegation, infractionHeight, slashFactor, math.ZeroInt())
++	return totalSlashAmount, err
++}
++
++// slashUnbondingDelegation is SlashUnbondingDelegation with an amount of
++// initial balance that is not slashed, taken from the liable entries in
++// order. It returns what is left of the exemption.
++func (k Keeper) slashUnbondingDelegation(ctx context.Context, unbondingDelegation types.UnbondingDelegation,
++	infractionHeight int64, slashFactor math.LegacyDec, exempt math.Int,
++) (totalSlashAmount, exemptLeft math.Int, err error) {
+ 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+ 	now := sdkCtx.BlockHeader().Time
+ 	totalSlashAmount = math.ZeroInt()
+@@ -258,7 +301,12 @@ func (k Keeper) SlashUnbondingDelegation(ctx context.Context, unbondingDelegatio
+ 		}
+ 
+ 		// Calculate slash amount proportional to stake contributing to infraction
+-		slashAmountDec := slashFactor.MulInt(entry.InitialBalance)
++		liable := entry.InitialBalance
++		if exempt.IsPositive() {
++			skip := math.MinInt(exempt, liable)
++			liable, exempt = liable.Sub(skip), exempt.Sub(skip)
++		}
++		slashAmountDec := slashFactor.MulInt(liable)
+ 		slashAmount := slashAmountDec.TruncateInt()
+ 		totalSlashAmount = totalSlashAmount.Add(slashAmount)
+ 
+@@ -277,15 +325,15 @@ func (k Keeper) SlashUnbondingDelegation(ctx context.Context, unbondingDelegatio
+ 		entry.Balance = entry.Balance.Sub(unbondingSlashAmount)
+ 		unbondingDelegation.Entries[i] = entry
+ 		if err = k.SetUnbondingDelegation(ctx, unbondingDelegation); err != nil {
+-			return math.ZeroInt(), err
++			return math.ZeroInt(), exempt, err
+ 		}
+ 	}
+ 
+ 	if err := k.burnNotBondedTokens(ctx, burnedAmount); err != nil {
+-		return math.ZeroInt(), err
++		return math.ZeroInt(), exempt, err
+ 	}
+ 
+-	return totalSlashAmount, nil
++	return totalSlashAmount, exempt, nil
+ }
+ 
+ // SlashRedelegation slashes a redelegation and update the pool
+diff --git a/x/staking/types/expected_keepers.go b/x/staking/types/expected_keepers.go
+index a10d423..a5af4ce 100644
+--- a/x/staking/types/expected_keepers.go
++++ b/x/staking/types/expected_keepers.go
+@@ -118,3 +118,23 @@ type StakingHooksWrapper struct{ StakingHooks }
+ 
+ // IsOnePerModuleType implements the depinject.OnePerModuleType interface.
+ func (StakingHooksWrapper) IsOnePerModuleType() {}
++
++// MovedStakeSettler settles, inside Slash, the stake the module staker moved
++// to or from the slashed validator by instant redelegation, which leaves no
++// native record. The liability belongs to the stake that was at the
++// validator at the infraction height.
++//
++// It returns the charge for stake that has left since the infraction, which
++// Slash deducts from the validator's remaining slash as SlashRedelegation's
++// result is: the slash factor applied to what left, whatever could actually
++// be burned. The implementation burns it from the module staker's current
++// delegations. Stake the module staker added since the infraction is not
++// liable: the implementation moves it away before the validator's tokens
++// are burned, and returns the amount of it that has since been undelegated,
++// which Slash leaves out when it slashes the module staker's unbonding
++// entries. It must not fail a slash it cannot settle.
++type MovedStakeSettler interface {
++	SettleMovedStake(
++		ctx context.Context, valAddr sdk.ValAddress, infractionHeight int64, slashFactor math.LegacyDec, infraction Infraction,
++	) (charged, exemptUnbonding math.Int, err error)
++}

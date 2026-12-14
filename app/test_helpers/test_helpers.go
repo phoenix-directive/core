@@ -21,7 +21,7 @@ import (
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
-	"cosmossdk.io/log"
+	"cosmossdk.io/log/v2"
 	math "cosmossdk.io/math"
 	dbm "github.com/cosmos/cosmos-db"
 )
@@ -53,7 +53,7 @@ func (s *AppTestSuite) Setup() {
 		nil,
 		true,
 		map[int64]bool{},
-		terra_app.DefaultNodeHome,
+		s.T().TempDir(),
 		0,
 		encCfg,
 		simtestutil.EmptyAppOptions{},

@@ -6,7 +6,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/codec"
 
 	"github.com/CosmWasm/wasmd/x/wasm"
-	"github.com/CosmWasm/wasmd/x/wasm/exported"
 	"github.com/CosmWasm/wasmd/x/wasm/keeper"
 	"github.com/CosmWasm/wasmd/x/wasm/simulation"
 	"github.com/CosmWasm/wasmd/x/wasm/types"
@@ -19,9 +18,8 @@ import (
 // AppModule implements an application module for the wasm module.
 type AppModule struct {
 	wasm.AppModule
-	keeper         *customwasmkeeper.Keeper
-	legacySubspace exported.Subspace
-	msgServer      types.MsgServer
+	keeper    *customwasmkeeper.Keeper
+	msgServer types.MsgServer
 }
 
 // NewAppModule creates a new AppModule object
@@ -32,16 +30,14 @@ func NewAppModule(
 	ak types.AccountKeeper,
 	bk simulation.BankKeeper,
 	router *baseapp.MsgServiceRouter,
-	ss exported.Subspace,
 ) AppModule {
-	appModule := wasm.NewAppModule(cdc, keeper.Keeper, validatorSetSource, ak, bk, router, ss)
+	appModule := wasm.NewAppModule(cdc, keeper.Keeper, validatorSetSource, ak, bk, router)
 	msgServer := customwasmkeeper.NewCustomMsgServerImpl(keeper)
 
 	return AppModule{
-		AppModule:      appModule,
-		keeper:         keeper,
-		legacySubspace: ss,
-		msgServer:      msgServer,
+		AppModule: appModule,
+		keeper:    keeper,
+		msgServer: msgServer,
 	}
 }
 
@@ -49,12 +45,8 @@ func (am AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterMsgServer(cfg.MsgServer(), am.msgServer)
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.Querier(am.keeper.Keeper))
 
-	m := keeper.NewMigrator(*am.keeper.Keeper, am.legacySubspace)
+	m := keeper.NewMigrator(*am.keeper.Keeper)
 	err := cfg.RegisterMigration(types.ModuleName, 1, m.Migrate1to2)
-	if err != nil {
-		panic(err)
-	}
-	err = cfg.RegisterMigration(types.ModuleName, 2, m.Migrate2to3)
 	if err != nil {
 		panic(err)
 	}

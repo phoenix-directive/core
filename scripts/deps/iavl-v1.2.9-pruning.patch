@@ -1,0 +1,41 @@
+--- a/nodedb.go
++++ b/nodedb.go
+@@ -404,6 +404,6 @@
+ }
+ 
+-// saveNodeFromPruning saves the orphan nodes to the pruning process.
+-func (ndb *nodeDB) saveNodeFromPruning(node *Node) error {
++// moveRootFromPruning preserves a root still referenced by later versions.
++func (ndb *nodeDB) moveRootFromPruning(version int64, node *Node) error {
+ 	if ndb.IsCommitting() {
+ 		// if the nodeDB is committing, the pruning process will be done after the committing.
+@@ -420,5 +420,13 @@
+ 		return err
+ 	}
+-	return ndb.batch.Set(ndb.nodeKey(node.GetKey()), buf.Bytes())
++
++	// BatchWithFlusher may flush between operations. Write (version, 0)
++	// first so GetRoot can always resolve either the original or fallback
++	// key. Keep the cached node's identity unchanged.
++	moved := &NodeKey{version: version, nonce: 0}
++	if err := ndb.batch.Set(ndb.nodeKey(moved.GetKey()), buf.Bytes()); err != nil {
++		return err
++	}
++	return ndb.batch.Delete(ndb.nodeKey(GetRootKey(version)))
+ }
+ 
+@@ -518,13 +526,5 @@
+ 			return err
+ 		}
+-		// ensure that the given version is not included in the root search
+-		if err := ndb.deleteFromPruning(ndb.nodeKey(literalRootKey)); err != nil {
+-			return err
+-		}
+-		// instead, the root should be reformatted to (version, 0)
+-		root.nodeKey.nonce = 0
+-		if err := ndb.saveNodeFromPruning(root); err != nil {
+-			return err
+-		}
++		return ndb.moveRootFromPruning(version, root)
+ 	}
+ 

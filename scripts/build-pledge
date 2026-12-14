@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Build and optionally install the native Pledge daemon and its Wasm runtime.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+case "${1:-build}" in
+  build) mode=build ;;
+  install) mode=install ;;
+  network-daemon) mode=network-daemon ;;
+  *) echo "usage: scripts/build-pledge [build|install|network-daemon]" >&2; exit 2 ;;
+esac
+export GOWORK=off CGO_ENABLED=1
+export GOTOOLCHAIN="go$(cat .go-version)"
+"$root/scripts/prepare-deps"
+version=$(cat PLEDGE_VERSION)
+wasm=$(go mod edit -json | python3 -c 'import json, re, sys
+for m in json.load(sys.stdin)["Require"]:
+    if re.fullmatch(r"github.com/CosmWasm/wasmvm/v[0-9]+", m["Path"]):
+        print(m["Path"], m["Version"])')
+if [[ -z "$wasm" || "$wasm" == *$'\n'* ]]; then
+  echo "expected exactly one wasmvm dependency" >&2; exit 1
+fi
+read -r module wasm_version <<< "$wasm"
+go mod download "$module@$wasm_version"
+wasm_dir=$(go list -mod=readonly -m -f '{{.Dir}}' "$module")
+runtime="lib/pledge/wasmvm-$wasm_version"
+case "$(go env GOOS)/$(go env GOARCH)" in
+  darwin/arm64|darwin/amd64) lib=libwasmvm.dylib; origin='@executable_path' ;;
+  linux/amd64) lib=libwasmvm.x86_64.so; origin='$ORIGIN' ;;
+  linux/arm64) lib=libwasmvm.aarch64.so; origin='$ORIGIN' ;;
+  *) echo "supported builds: macOS or glibc Linux, amd64 or arm64" >&2; exit 2 ;;
+esac
+pkg=github.com/cosmos/cosmos-sdk/version
+commit=$(git rev-parse HEAD)
+name=pledged
+sdk_name=pledged
+overlay=()
+if [[ "$mode" == network-daemon ]]; then
+  name=terrad
+  sdk_name=terra
+else
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  python3 - "$root" "$stage" <<'PYOVERLAY'
+import json, pathlib, shutil, sys
+source, staged = map(pathlib.Path, sys.argv[1:])
+files = ["app/app.go", "cmd/terrad/main.go", "cmd/terrad/root.go"]
+for path in files:
+    (staged / path).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source / path, staged / path)
+(staged / "overlay.json").write_text(json.dumps({"Replace": {
+    str(source / path): str(staged / path) for path in files
+}}))
+PYOVERLAY
+  (cd "$stage" && GIT_CEILING_DIRECTORIES="$(dirname "$stage")" git apply "$root/scripts/deps/pledged-client.patch")
+  overlay=("-overlay=$stage/overlay.json")
+fi
+flags="-X $pkg.Name=$sdk_name -X $pkg.AppName=$name -X $pkg.Version=$version -X $pkg.Commit=$commit -X $pkg.BuildTags=netgo,sys_wasmvm"
+flags+=" -extldflags=-Wl,-rpath,$origin/$runtime,-rpath,$origin/../$runtime"
+mkdir -p "build/$runtime"
+install -m 755 "$wasm_dir/internal/api/$lib" "build/$runtime/$lib"
+if [[ "$lib" == *.so ]]; then
+  ln -sf "$lib" "build/$runtime/libwasmvm.so"
+fi
+# sys_wasmvm selects wasmvm's system linker directive (-lwasmvm). Resolve it
+# from our pinned copy at link time and from the relative rpaths at runtime.
+export LIBRARY_PATH="$root/build/$runtime${LIBRARY_PATH:+:$LIBRARY_PATH}"
+go build -trimpath -mod=readonly ${overlay[@]+"${overlay[@]}"} -tags netgo,sys_wasmvm -ldflags "$flags" -o "build/$name" ./cmd/terrad
+if [[ "$mode" == install ]]; then
+  prefix=${PREFIX:-"$HOME/.local"}
+  mkdir -p "$prefix/bin" "$prefix/$runtime"
+  install -m 755 "build/$runtime/$lib" "$prefix/$runtime/$lib"
+  if [[ "$lib" == *.so ]]; then
+    ln -sf "$lib" "$prefix/$runtime/libwasmvm.so"
+  fi
+  install -m 755 build/pledged "$prefix/bin/pledged"
+  echo "Installed $prefix/bin/pledged ($version)"
+fi

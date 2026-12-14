@@ -5,53 +5,38 @@ on:
     branches:
       - main
       - release/*
+      - 'v*'
+
+permissions:
+  contents: read
 
 jobs:
-  cleanup-runs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: rokroskar/workflow-run-cleanup-action@master
-        env:
-          GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-
-  # test-coverage-upload:
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v3
-  #     - uses: actions/setup-go@v4
-  #       with:
-  #         go-version: 1.20.0
-
-  #     - uses: technote-space/get-diff-action@v6
-  #       id: get-diff
-  #       with:
-  #         PATTERNS: |
-  #           **/**.go
-  #           go.mod
-  #           go.sum
-
-  #     - name: build
-  #       run: |
-  #         make build
-
-  #     - name: test & coverage report creation
-  #       run: |
-  #         go test -mod=readonly -timeout 10m -race -coverprofile=coverage.txt -covermode=atomic -tags='ledger test_ledger_mock' ./...
-  #       if: env.GIT_DIFF
-        
-  #     - uses: codecov/codecov-action@v1
-  #       with:
-  #         file: ./coverage.txt # optional
-  #         fail_ci_if_error: true
-  #       if: env.GIT_DIFF
-
   test-simulation:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.id == 81114960
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-go@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
+      # The app imports the locally patched modules in .deps, which
+      # scripts/prepare-deps materialises.
+      - name: Prepare the locally patched dependencies
+        run: scripts/prepare-deps
       - name: simulate
         run: |
           make simulate
+      - name: Test optimistic execution and IAVL pruning
+        run: go test -mod=readonly -run '^(TestOptimisticExecution|TestIAVLPruningGap|TestIAVLPruningReference)$' ./app
+      - name: Test v2.23 upgrade migrations
+        run: go test -mod=readonly ./app/upgrades/v2.23
+      - name: Test recovery lock
+        run: |
+          go test -mod=readonly ./app/recoverylock/... ./app/ante/...

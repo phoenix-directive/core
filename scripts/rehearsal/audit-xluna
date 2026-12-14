@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Check x/liquidstaking on a running chain from outside. See xluna_audit.py for what is checked.
+
+  audit-xluna build/terrad --node tcp://host:26657 --from 1200 --to 1500
+  audit-xluna build/terrad --node tcp://host:26657 --follow
+
+With --follow it starts at the latest height, or at --from, and checks each
+new block until interrupted. Every violation is printed when it is found.
+The exit status is 1 if there was any.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import xluna_audit  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("binary", type=Path, help="a build of the chain's daemon, for its query commands")
+parser.add_argument("--node", default="tcp://127.0.0.1:26657", help="RPC address of a node that keeps the heights checked")
+parser.add_argument("--from", dest="first", type=int, help="first height to check; the height before it must be kept too")
+parser.add_argument("--to", dest="last", type=int, help="last height to check; default the latest")
+parser.add_argument("--follow", action="store_true", help="keep checking new blocks")
+args = parser.parse_args()
+
+auditor = xluna_audit.Auditor(args.binary.resolve(), args.node)
+latest = auditor.latest()
+height = args.first or (latest if args.follow else 2)
+last = args.last or latest
+seen = [0, 0, 0]
+
+
+def show():
+    """Print what was found since the last call."""
+    for kind, rows, at in (("violation", auditor.violations, 0), ("warning", auditor.warnings, 1), ("slash", auditor.slashes, 2)):
+        for row in rows[seen[at]:]:
+            print(json.dumps({kind: row}), flush=True)
+        seen[at] = len(rows)
+
+
+try:
+    while True:
+        while height <= last:
+            auditor.check(height)
+            show()
+            height += 1
+        if not args.follow:
+            break
+        auditor.check_batches(last)
+        show()
+        while (last := auditor.latest()) < height:
+            time.sleep(2)
+except KeyboardInterrupt:
+    pass
+if not args.follow:
+    auditor.check_batches(last)
+    show()
+print(json.dumps({k: v for k, v in auditor.report(args.first or 2, height - 1).items() if k not in ("slashes", "warnings")}))
+sys.exit(1 if auditor.violations else 0)

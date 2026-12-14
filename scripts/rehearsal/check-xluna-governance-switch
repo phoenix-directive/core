@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Flip the governance switch for the module's stake on a running node.
+
+  check-xluna-governance-switch build/terrad
+
+One validator holds 1,000 LUNA of its own, 3,000 from a native delegator and
+2,000 from the liquid staking module. Governance needs 60% of bonded stake
+to vote. Four proposals run through real voting periods:
+
+  1. turn exclude_stake_from_governance on; the validator votes
+  2. a text proposal, opened while 1 is still open; only the delegator votes
+  3. turn the switch off again; the validator votes
+  4. a text proposal; only the delegator votes
+
+The module starts with the switch off, so proposal 1 is tallied with the
+module's stake in the validator's vote: 6,000 Yes. It passes and the switch
+is on when proposal 2 ends. The delegator's 3,000 are then 75% of the 4,000
+that can vote, and proposal 2 passes. Proposal 3 is tallied without the
+module's stake: 4,000 Yes. With the switch off again the same 3,000 are half
+of 6,000, and proposal 4 fails quorum.
+"""
+import argparse
+import json
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+sys.dont_write_bytecode = True
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("binary", type=Path)
+args = parser.parse_args()
+binary = args.binary.resolve()
+
+LUNA = 1_000_000
+GOV = "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n"
+OWN, NATIVE, POOL = 1_000 * LUNA, 3_000 * LUNA, 2_000 * LUNA
+
+
+def port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def trial(home):
+    chain = "xluna-governance-switch"
+
+    def cli(*cmd):
+        result = subprocess.run([binary, *cmd, "--home", home], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f"{cmd[:3]}: {result.stderr[-1200:]}")
+        return result.stdout.strip()
+
+    cli("init", "governance-switch-fixture", "--chain-id", chain)
+    account = {}
+    for name in ("validator", "delegator", "holder"):
+        cli("keys", "add", name, "--keyring-backend", "test", "--output", "json")
+        account[name] = cli("keys", "show", name, "-a", "--keyring-backend", "test")
+        cli("genesis", "add-genesis-account", account[name], f"{10_000 * LUNA}uluna")
+    operator = cli("keys", "show", "validator", "-a", "--bech", "val", "--keyring-backend", "test")
+    cli("genesis", "gentx", "validator", f"{OWN}uluna", "--keyring-backend", "test", "--chain-id", chain)
+    cli("genesis", "collect-gentxs")
+
+    path = home / "config/genesis.json"
+    genesis = json.loads(path.read_text())
+    state = genesis["app_state"]
+    state["gov"]["params"].update(voting_period="20s", expedited_voting_period="10s", quorum="0.6")
+    module = state["liquidstaking"]
+    module["params"].update(max_pool_share_bps=10000)
+    assert module["params"].get("exclude_stake_from_governance", False) is False, "the module starts with its stake counted"
+    weights = [{"validator": operator, "weight": "1"}]
+    module["revisions"] = [{"version": "1", "first_epoch": "0", "weights": weights}]
+    module["epoch"].update(active_revision="1", eligible=weights)
+    path.write_text(json.dumps(genesis))
+
+    cfg = home / "config/config.toml"
+    cfg.write_text(cfg.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "500ms"')
+                   .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""'))
+    rpc, peer = port(), port()
+    while rpc == peer:
+        peer = port()
+    endpoint = f"tcp://127.0.0.1:{rpc}"
+    log_path = home / "node.log"
+    with log_path.open("w") as log:
+        proc = subprocess.Popen([binary, "start", "--home", home, "--rpc.laddr", endpoint,
+                                 "--p2p.laddr", f"tcp://127.0.0.1:{peer}", "--p2p.pex=false",
+                                 "--api.enable=false", "--grpc.enable=false", "--grpc-web.enable=false",
+                                 "--minimum-gas-prices", "0uluna"], stdout=log, stderr=log)
+
+    def rpc_get(path):
+        with urlopen(f"http://127.0.0.1:{rpc}/{path}", timeout=4) as r:
+            return json.load(r).get("result")
+
+    def wait(check, seconds=120):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                break
+            try:
+                value = check()
+                if value:
+                    return value
+            except (URLError, TimeoutError):
+                pass
+            time.sleep(0.25)
+        text = log_path.read_text()
+        at = text.find("panic:")
+        raise RuntimeError(text[at:at + 1500] if at >= 0 else text[-3000:])
+
+    def query(*cmd):
+        return json.loads(cli("q", *cmd, "--node", endpoint, "-o", "json"))
+
+    def send(sender, *cmd):
+        result = json.loads(cli("tx", *cmd, "--node", endpoint, "--chain-id", chain, "--from", sender,
+                                "--keyring-backend", "test", "--gas", "3000000", "--fees", "0uluna", "-y", "-o", "json"))
+        assert result["code"] == 0, result["raw_log"]
+        tx = wait(lambda: rpc_get("tx?hash=0x" + result["txhash"]))
+        assert tx["tx_result"]["code"] == 0, tx["tx_result"]["log"]
+
+    def switch():
+        return bool(query("liquidstaking", "params")["params"].get("exclude_stake_from_governance", False))
+
+    def propose(title, messages):
+        file = home / "proposal.json"
+        # A proposal with no message needs metadata to be accepted.
+        file.write_text(json.dumps({"messages": messages, "metadata": title, "deposit": f"{10 * LUNA}uluna",
+                                    "title": title, "summary": title, "expedited": False}))
+        send("validator", "gov", "submit-proposal", str(file))
+
+    def set_switch(title, value):
+        params = query("liquidstaking", "params")["params"]
+        params["exclude_stake_from_governance"] = value
+        propose(title, [{"@type": "/phoenix.liquidstaking.v1.MsgUpdateParams", "authority": GOV, "params": params}])
+
+    def live_yes(number):
+        reply = query("gov", "tally", str(number))
+        return int((reply.get("tally") or reply)["yes_count"])
+
+    def outcome(number):
+        def ended():
+            proposal = query("gov", "proposal", str(number))
+            proposal = proposal.get("proposal") or proposal
+            if proposal["status"] in ("PROPOSAL_STATUS_PASSED", "PROPOSAL_STATUS_REJECTED", "PROPOSAL_STATUS_FAILED"):
+                return proposal
+        proposal = wait(ended)
+        return proposal["status"].removeprefix("PROPOSAL_STATUS_"), int(proposal["final_tally_result"]["yes_count"])
+
+    try:
+        wait(lambda: rpc_get("block?height=2"))
+        send("delegator", "staking", "delegate", operator, f"{NATIVE}uluna")
+        send("holder", "liquidstaking", "deposit", f"{POOL}uluna", "1")
+        tokens = int(query("staking", "validator", operator)["validator"]["tokens"])
+        assert tokens == OWN + NATIVE + POOL, tokens
+        assert switch() is False
+
+        # 1 and 2 are open together. Counted, the validator's vote carries
+        # the module's stake and the delegator's, who has not voted on 1.
+        set_switch("Stop counting the pool's stake", True)
+        send("validator", "gov", "vote", "1", "yes")
+        propose("A question for the delegator", [])
+        send("delegator", "gov", "vote", "2", "yes")
+        counted_live = live_yes(1)
+        assert counted_live == OWN + NATIVE + POOL, counted_live
+        assert live_yes(2) == NATIVE
+        first = outcome(1)
+        assert first == ("PASSED", OWN + NATIVE + POOL), first
+        assert switch() is True
+        # 2 ends under the new setting: 3,000 of the 4,000 that can vote.
+        second = outcome(2)
+        assert second == ("PASSED", NATIVE), second
+
+        # 3 and 4 are open together. Not counted, the validator's vote
+        # carries its own stake and the delegator's.
+        set_switch("Count the pool's stake with its validators again", False)
+        send("validator", "gov", "vote", "3", "yes")
+        propose("The same question again", [])
+        send("delegator", "gov", "vote", "4", "yes")
+        excluded_live = live_yes(3)
+        assert excluded_live == OWN + NATIVE, excluded_live
+        third = outcome(3)
+        assert third == ("PASSED", OWN + NATIVE), third
+        assert switch() is False
+        # 4 ends with the pool counted again: 3,000 of 6,000 is below quorum.
+        fourth = outcome(4)
+        assert fourth == ("REJECTED", NATIVE), fourth
+
+        pool = query("liquidstaking", "pool")
+        assert not pool["pause"].get("paused"), pool["pause"]
+        print(json.dumps({
+            "validator_own": OWN, "native_delegator": NATIVE, "module": POOL, "quorum": "0.6",
+            "starts_excluded": False,
+            "proposals": [
+                {"number": 1, "what": "switch on, validator votes", "tallied": "counted", "yes": first[1], "status": first[0]},
+                {"number": 2, "what": "text, delegator votes", "tallied": "not counted", "yes": second[1], "status": second[0]},
+                {"number": 3, "what": "switch off, validator votes", "tallied": "not counted", "yes": third[1], "status": third[0]},
+                {"number": 4, "what": "text, delegator votes", "tallied": "counted", "yes": fourth[1], "status": fourth[0]},
+            ],
+            "live_tally_of_1_while_counted": counted_live, "live_tally_of_3_while_not_counted": excluded_live,
+        }))
+    finally:
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(30)
+
+
+with tempfile.TemporaryDirectory(prefix="xluna-governance-switch-") as tmp:
+    trial(Path(tmp))

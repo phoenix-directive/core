@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Vote a software upgrade on a v2.22.1 node and query the upgraded fixture."""
+
+import argparse
+import hashlib
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("baseline", type=Path)
+args.add_argument("candidate", type=Path)
+args.add_argument("--contract", type=Path, help="wasmd queue.wasm fixture (defaults to the candidate source tree)")
+options = args.parse_args()
+old, new = options.baseline.resolve(), options.candidate.resolve()
+chain = "pledgeway-m1-scheduled-fixture"
+height = 46
+contract = options.contract or Path(__file__).resolve().parents[2] / ".deps/wasmd/x/wasm/keeper/testdata/queue.wasm"
+code_checksum = hashlib.sha256(contract.read_bytes()).hexdigest()
+
+
+def local_address():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return f"tcp://127.0.0.1:{sock.getsockname()[1]}"
+
+
+rpc, p2p = local_address(), local_address()
+while rpc == p2p:
+    p2p = local_address()
+
+
+def cli(binary, *argv):
+    call = subprocess.run(
+        [binary, *argv, "--home", home], capture_output=True, text=True
+    )
+    if call.returncode:
+        raise RuntimeError(call.stderr[-2000:])
+    return call.stdout.strip()
+
+
+def query(binary, *argv):
+    return json.loads(cli(binary, "q", *argv, "--node", rpc, "-o", "json"))
+
+
+def request(path):
+    with urlopen(rpc.replace("tcp:", "http:") + "/" + path, timeout=2) as response:
+        return json.load(response).get("result", {})
+
+
+@contextmanager
+def node(binary):
+    log = home / (binary.name + str(time.monotonic_ns()) + ".log")
+    with log.open("w") as file:
+        proc = subprocess.Popen(
+            [
+                binary,
+                "start",
+                "--home",
+                home,
+                "--rpc.laddr",
+                rpc,
+                "--p2p.laddr",
+                p2p,
+                "--p2p.pex=false",
+                "--grpc.enable=false",
+                "--grpc-web.enable=false",
+                "--api.enable=false",
+                "--minimum-gas-prices",
+                "0uluna",
+            ],
+            stdout=file,
+            stderr=file,
+        )
+    try:
+
+        def wait(check):
+            for _ in range(240):
+                try:
+                    result = check()
+                    if result:
+                        return result
+                except (OSError, KeyError):
+                    pass
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+            raise RuntimeError(log.read_text()[-1800:])
+
+        yield wait
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(30)
+
+
+def broadcast(binary, wait, module, *argv, expected_error=None):
+    r = json.loads(
+        cli(
+            binary,
+            "tx",
+            module,
+            *argv,
+            "--from",
+            "v",
+            "--keyring-backend",
+            "test",
+            "--node",
+            rpc,
+            "--chain-id",
+            chain,
+            "--gas",
+            "8000000",
+            "-y",
+            "-o",
+            "json",
+        )
+    )
+    if r["code"]:
+        failure = r["raw_log"]
+    else:
+        tx = wait(lambda: request("tx?hash=0x" + r["txhash"]))
+        failure = tx["tx_result"]["log"] if tx["tx_result"]["code"] else None
+    if expected_error:
+        assert failure and expected_error in failure, (expected_error, failure)
+    elif failure:
+        raise ValueError(failure)
+    return r["txhash"]
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp) / "fixture"
+    baseline_version = cli(old, "version")
+    if baseline_version != "v2.22.1" and not baseline_version.startswith("v2.22.1-"):
+        raise ValueError(f"expected v2.22.1 baseline, got {baseline_version!r}")
+    versions = {}
+    for line in subprocess.check_output(["go", "version", "-m", new], text=True).splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[0] == "dep":
+            versions[fields[1]] = fields[2]
+    expected = {"github.com/cosmos/cosmos-sdk": "v0.55.2", "github.com/cometbft/cometbft": "v0.40.1",
+                "github.com/CosmWasm/wasmd": "v0.70.6", "github.com/CosmWasm/wasmvm/v3": "v3.0.10"}
+    for name, version in expected.items():
+        if versions.get(name) != version:
+            raise ValueError(f"expected {name} {version}, found {versions.get(name)}")
+    cli(old, "init", "fixture", "--chain-id", chain)
+    cli(old, "keys", "add", "v", "--keyring-backend", "test", "--output", "json")
+    account = cli(old, "keys", "show", "v", "-a", "--keyring-backend", "test")
+    cli(old, "genesis", "add-genesis-account", account, "300000000uluna")
+    cli(
+        old,
+        "genesis",
+        "gentx",
+        "v",
+        "100000000uluna",
+        "--keyring-backend",
+        "test",
+        "--chain-id",
+        chain,
+    )
+    cli(old, "genesis", "collect-gentxs")
+    path = home / "config/genesis.json"
+    doc = json.loads(path.read_text())
+    doc["app_state"]["gov"]["params"].update(
+        voting_period="10s", expedited_voting_period="5s"
+    )
+    # 70 seconds over the default 7 entries gives liquid staking a 10 second
+    # epoch, so the fixture can cross boundaries and mature an exit.
+    doc["app_state"]["staking"]["params"]["unbonding_time"] = "70s"
+    doc["app_state"]["feeibc"]["fee_enabled_channels"] = [
+        {"port_id": "icahost", "channel_id": "channel-7"}
+    ]
+    # On v2.22.1 the packet-forward genesis map writes each value directly
+    # to the store. Field 1 set to "0" recreates the obsolete v7 zero-fee
+    # Params bytes (0a 01 30) at key 00 on chains that upgraded through v7.
+    doc["app_state"]["packetfowardmiddleware"]["in_flight_packets"]["\x00"] = {
+        "original_sender_address": "0"
+    }
+    path.write_text(json.dumps(doc))
+    path = home / "config/config.toml"
+    path.write_text(
+        path.read_text()
+        .replace('timeout_commit = "5s"', 'timeout_commit = "1s"')
+        .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""')
+    )
+    with node(old) as wait:
+        wait(lambda: request("block?height=1"))
+        denom = f"factory/{account}/upgrade-test"
+        broadcast(old, wait, "tokenfactory", "create-denom", "upgrade-test")
+        broadcast(old, wait, "tokenfactory", "mint", f"1000000000{denom}")
+        broadcast(old, wait, "wasm", "store", contract)
+        broadcast(old, wait, "wasm", "instantiate", "1", "{}", "--label", "m1-queue",
+                  "--amount", f"100000000{denom}", "--no-admin")
+        address, = query(old, "wasm", "list-contract-by-code", "1")["contracts"]
+        broadcast(old, wait, "wasm", "execute", address, '{"enqueue":{"value":7}}')
+        assert query(old, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 7}
+        fees = query(old, "ibc-fee", "channels")["fee_enabled_channels"]
+        icq = query(old, "interchainquery", "params")
+        plan = {
+            "name": "v2.23",
+            "height": str(height),
+            "info": "Private milestone 1 fixture",
+        }
+        msg = {
+            "@type": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade",
+            "authority": "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n",
+            "plan": plan,
+        }
+        proposal = {
+            "messages": [msg],
+            "metadata": "",
+            "deposit": "10000000uluna",
+            "title": "Upgrade the fixture",
+            "summary": "Run the scheduled migration",
+            "expedited": False,
+        }
+        file = home / "proposal.json"
+        file.write_text(json.dumps(proposal))
+        broadcast(old, wait, "gov", "submit-proposal", file)
+        broadcast(old, wait, "gov", "vote", "1", "yes")
+        wait(lambda: (home / "data/upgrade-info.json").exists())
+    with node(new) as wait:
+        result = wait(lambda: request(f"block?height={height + 1}"))
+        assert int(query(new, "upgrade", "applied", "v2.23")["height"]) == height
+        assert (
+            fees and query(new, "ibc-fee", "channels")["fee_enabled_channels"] == fees
+        )
+        assert query(new, "interchainquery", "params") == icq
+        assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 7}
+        assert query(new, "bank", "balance", address, denom)["balance"]["amount"] == "100000000"
+        broadcast(new, wait, "tokenfactory", "mint", f"123{denom}")
+        supply = query(new, "bank", "total-supply-of", denom)["amount"]
+        assert supply == {"amount": "1000000123", "denom": denom}
+        stored = query(new, "wasm", "code-info", "1")
+        assert stored["checksum"].lower() == code_checksum
+        broadcast(new, wait, "wasm", "execute", address, '{"enqueue":{"value":5}}')
+        assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 12}
+        broadcast(new, wait, "wasm", "store", contract)
+        assert query(new, "wasm", "code-info", "2")["checksum"].lower() == code_checksum
+        vm_version = cli(new, "query", "wasm", "libwasmvm-version")
+        assert vm_version == versions["github.com/CosmWasm/wasmvm/v3"].removeprefix("v"), vm_version
+        rate_limits = query(new, "ratelimiting", "list-rate-limits")
+        assert not rate_limits.get("rate_limits")
+        # Liquid staking starts empty: no supply, no policy and so no eligible validator.
+        pool = query(new, "liquidstaking", "pool")
+        assert pool["supply"] == "0" and pool["backing"] == "0" and not pool["pause"].get("paused")
+        assert query(new, "liquidstaking", "epoch")["length_seconds"] == "10"
+        broadcast(new, wait, "liquidstaking", "deposit", "2000000uluna", "0",
+                  expected_error="no eligible validator")
+        operator = query(new, "staking", "validators")["validators"][0]["operator_address"]
+
+        def epoch_number():
+            return int(query(new, "liquidstaking", "epoch")["epoch"].get("number", "0"))
+
+        # Governance schedules the weight table for an epoch a few boundaries ahead.
+        revision = {"version": "1", "first_epoch": str(epoch_number() + 4),
+                    "weights": [{"validator": operator, "weight": "1"}]}
+        proposal.update(messages=[{"@type": "/phoenix.liquidstaking.v1.MsgSchedulePolicyRevision",
+                                   "authority": msg["authority"], "revision": revision}],
+                        title="Schedule the rehearsal policy", summary="Target the fixture validator")
+        file.write_text(json.dumps(proposal))
+        broadcast(new, wait, "gov", "submit-proposal", file)
+        broadcast(new, wait, "gov", "vote", "2", "yes")
+        wait(lambda: query(new, "liquidstaking", "policy").get("scheduled"))
+        wait(lambda: (query(new, "liquidstaking", "policy").get("active") or {}).get("version") == "1")
+
+        # The first deposit mints 1:1 and keeps the locked shares in the module.
+        stake_tx = broadcast(new, wait, "liquidstaking", "deposit", "2000000uluna", "1999000",
+                             "--operation-id", "rehearsal-1")
+        receipt = {"denom": "uxluna", "amount": "1999000"}
+        assert query(new, "bank", "balance", account, "uxluna")["balance"] == receipt
+        assert query(new, "bank", "total-supply-of", "uxluna")["amount"] == {"denom": "uxluna", "amount": "2000000"}
+        pool = query(new, "liquidstaking", "pool")
+        delegator = pool["delegator_address"]
+        assert pool["backing"] == "2000000" and pool["supply"] == "2000000"
+        position = query(new, "staking", "delegation", delegator, operator)["delegation_response"]
+        assert position["balance"] == {"denom": "uluna", "amount": "2000000"}
+        assert position["delegation"]["delegator_address"] == delegator
+        assert position["delegation"]["validator_address"] == operator
+        assert query(new, "bank", "balance", delegator, "uluna")["balance"]["amount"] == "0"
+        # A retry under the same operation ID and terms mints nothing more.
+        broadcast(new, wait, "liquidstaking", "deposit", "2000000uluna", "1999000",
+                  "--operation-id", "rehearsal-1")
+        assert query(new, "bank", "total-supply-of", "uxluna")["amount"]["amount"] == "2000000"
+
+        # Queue an exit. The next boundary closes the batch and starts unbonding.
+        batch = query(new, "liquidstaking", "batches")["open_batch_id"]
+        broadcast(new, wait, "liquidstaking", "redeem", "500000")
+        closed = wait(lambda: (lambda b: b["status"] == "BATCH_STATUS_UNBONDING" and b)(
+            query(new, "liquidstaking", "batch", batch)["batch"]))
+        assert closed["shares"] == "500000" and int(closed["principal"]) >= 500000
+        assert query(new, "bank", "total-supply-of", "uxluna")["amount"]["amount"] == "1500000"
+        steps = query(new, "liquidstaking", "epoch")["last_report"]["steps"]
+        assert [s["step"] for s in steps] == ["settle", "retarget", "close", "plan"] and all(s.get("ok") for s in steps), steps
+    with node(new) as wait:
+        wait(lambda: request("status"))
+        # The restarted node still holds the batch. Its entry matures and the claim pays the proceeds.
+        assert query(new, "bank", "balance", account, "uxluna")["balance"] == {"denom": "uxluna", "amount": "1499000"}
+        matured = wait(lambda: (lambda b: b["status"] == "BATCH_STATUS_CLAIMABLE" and b)(
+            query(new, "liquidstaking", "batch", batch)["batch"]))
+        assert matured["proceeds"] == matured["principal"] == closed["principal"]
+        claims = query(new, "liquidstaking", "pool")["claims_address"]
+        assert query(new, "bank", "balance", claims, "uluna")["balance"]["amount"] == matured["proceeds"]
+        before = int(query(new, "bank", "balance", account, "uluna")["balance"]["amount"])
+        broadcast(new, wait, "liquidstaking", "claim", batch)
+        after = int(query(new, "bank", "balance", account, "uluna")["balance"]["amount"])
+        assert after - before == int(matured["proceeds"]), (before, after, matured)
+        assert query(new, "bank", "balance", claims, "uluna")["balance"]["amount"] == "0"
+        pool = query(new, "liquidstaking", "pool")
+        assert int(pool["backing"]) >= int(pool["supply"]) == 1500000
+        print(
+            json.dumps(
+                {
+                    "baseline_version": baseline_version,
+                    "target_dependencies": expected,
+                    "wasm_code_sha256": code_checksum,
+                    "wasmvm_version": vm_version,
+                    "tokenfactory_supply_after_mint": supply["amount"],
+                    "wasm_sum_before_upgrade": 7,
+                    "wasm_sum_after_execution": 12,
+                    "applied_height": height,
+                    "post_upgrade_height": height + 1,
+                    "block_hash": result["block_id"]["hash"],
+                    "fee_channels": fees,
+                    "retained_icq_params": True,
+                    "rate_limits": rate_limits,
+                    "xluna_deposit_tx": stake_tx,
+                    "xluna_receipt": receipt,
+                    "delegated": position["balance"],
+                    "xluna_exit_batch": {k: matured[k] for k in ("id", "shares", "principal", "proceeds")},
+                    "xluna_claim_paid": after - before,
+                    "xluna_pool": {"backing": pool["backing"], "supply": pool["supply"], "rate": pool["rate"]},
+                }
+            )
+        )

@@ -5,7 +5,7 @@ import (
 
 	customwasmkeeper "github.com/terra-money/core/v2/x/wasm/keeper"
 
-	storetypes "cosmossdk.io/store/types"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 
 	revtypes "github.com/terra-money/core/v2/x/feeshare/types"

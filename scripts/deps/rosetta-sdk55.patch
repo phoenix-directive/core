@@ -1,0 +1,11 @@
+--- a/codec.go
++++ b/codec.go
+@@ -1,7 +1,7 @@
+ package rosetta
+ 
+ import (
+-	"cosmossdk.io/x/tx/signing"
++	"github.com/cosmos/cosmos-sdk/x/tx/signing"
+ 	"github.com/cosmos/gogoproto/proto"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"

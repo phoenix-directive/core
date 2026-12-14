@@ -1,2 +1,6 @@
 * @javiersuweijie @tuky191 @gregnuj @emidev98 @freeelancer
 
+# CI definitions control token permissions and the future self-hosted runner
+# boundary. Add the trusted PFC operator to every workflow-policy review.
+/.github/workflows/ @PFC-developer @javiersuweijie @tuky191 @gregnuj @emidev98 @freeelancer
+/.github/CODEOWNERS @PFC-developer @javiersuweijie @tuky191 @gregnuj @emidev98 @freeelancer

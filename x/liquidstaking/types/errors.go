@@ -1,0 +1,30 @@
+package types
+
+import errorsmod "cosmossdk.io/errors"
+
+var (
+	ErrPaused             = errorsmod.Register(ModuleName, 2, "deposits and donations are paused")
+	ErrInvalidAmount      = errorsmod.Register(ModuleName, 3, "invalid amount")
+	ErrDeadlinePassed     = errorsmod.Register(ModuleName, 4, "deadline height has passed")
+	ErrNoEligible         = errorsmod.Register(ModuleName, 5, "no eligible validator")
+	ErrBelowMinShares     = errorsmod.Register(ModuleName, 6, "deposit would mint fewer than the minimum shares")
+	ErrZeroShares         = errorsmod.Register(ModuleName, 7, "deposit rounds to zero shares")
+	ErrMintLimit          = errorsmod.Register(ModuleName, 8, "epoch mint limit reached")
+	ErrPoolCap            = errorsmod.Register(ModuleName, 9, "pool share cap reached")
+	ErrInitialDeposit     = errorsmod.Register(ModuleName, 10, "first deposit is below the minimum initial deposit")
+	ErrNeedsReconcile     = errorsmod.Register(ModuleName, 11, "supply and backing need reconciliation")
+	ErrOperationConflict  = errorsmod.Register(ModuleName, 12, "operation ID was used with different terms")
+	ErrZeroSupply         = errorsmod.Register(ModuleName, 13, "nothing may add backing while supply is zero")
+	ErrNoRecord           = errorsmod.Register(ModuleName, 14, "no redemption record")
+	ErrBatchNotClaimable  = errorsmod.Register(ModuleName, 15, "batch is not claimable")
+	ErrInvalidRevision    = errorsmod.Register(ModuleName, 16, "invalid policy revision")
+	ErrInvalidParams      = errorsmod.Register(ModuleName, 17, "invalid parameters")
+	ErrPostcondition      = errorsmod.Register(ModuleName, 18, "operation failed its postcondition")
+	ErrCompletionConflict = errorsmod.Register(ModuleName, 19, "conflicting completion receipt")
+	ErrInsufficientShares = errorsmod.Register(ModuleName, 20, "insufficient queued shares")
+	ErrHeadroom           = errorsmod.Register(ModuleName, 21, "insufficient validator headroom")
+	ErrTooManyClaims      = errorsmod.Register(ModuleName, 22, "too many recipients in one claim")
+	ErrWithdrawAddress    = errorsmod.Register(ModuleName, 23, "reward withdraw address is not the rewards account")
+	ErrInvariant          = errorsmod.Register(ModuleName, 24, "liquid staking invariant does not hold")
+	ErrDepositsDisabled   = errorsmod.Register(ModuleName, 25, "deposits are switched off by governance")
+)

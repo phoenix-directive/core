@@ -1,0 +1,92 @@
+name: Publish Pledge container
+on: workflow_dispatch
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: pledge-container-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/pfc-validator/pledge
+jobs:
+  build:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'branch' &&
+      contains(fromJSON('["v2.22.1-pledgeway","v2.23","v3"]'), github.ref_name)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Build both CLI entry points from this commit
+        run: |
+          make install PREFIX="$RUNNER_TEMP/image"
+          make network-daemon
+          install -m 755 build/terrad "$RUNNER_TEMP/image/bin/terrad"
+          install -m 644 LICENSE "$RUNNER_TEMP/image/LICENSE"
+      - name: Package and test the runtime
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version=$(cat PLEDGE_VERSION)
+          ref="$IMAGE:sha-$GITHUB_SHA-$ARCH"
+          docker build -f containers/pledge/Dockerfile --build-arg REVISION="$GITHUB_SHA" --build-arg VERSION="$version" -t "$ref" "$RUNNER_TEMP/image"
+          for cmd in terrad pledged; do
+            actual=$(docker run --rm --network none --read-only --tmpfs /tmp --entrypoint "/bin/$cmd" "$ref" version --home /tmp/check)
+            test "$actual" = "$version"
+          done
+          docker run --rm --network none --read-only --entrypoint /bin/sh "$ref" -ec \
+            'test -s /etc/ssl/certs/ca-certificates.crt'
+          if [[ "$GITHUB_REF_NAME" == v3 ]]; then
+            docker run --rm --network none --read-only --entrypoint /opt/pledge/bin/pledge-hybrid "$ref" enroll -h
+          fi
+      - name: Push the verified platform image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA-$ARCH"
+  publish:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'branch' &&
+      contains(fromJSON('["v2.22.1-pledgeway","v2.23","v3"]'), github.ref_name)
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish the multi-platform tags
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=(-t "$IMAGE:$(cat PLEDGE_VERSION)" -t "$IMAGE:sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF_NAME" == v2.22.1-pledgeway ]]; then tags+=(-t "$IMAGE:v2.22.1"); fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:sha-$GITHUB_SHA-amd64" "$IMAGE:sha-$GITHUB_SHA-arm64"
+          docker buildx imagetools inspect "$IMAGE:$(cat PLEDGE_VERSION)"

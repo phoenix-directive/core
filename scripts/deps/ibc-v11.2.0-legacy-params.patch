@@ -1,0 +1,220 @@
+diff --git a/modules/apps/27-interchain-accounts/controller/types/terra_params_legacy.go b/modules/apps/27-interchain-accounts/controller/types/terra_params_legacy.go
+new file mode 100644
+index 0000000..4a72a54
+--- /dev/null
++++ b/modules/apps/27-interchain-accounts/controller/types/terra_params_legacy.go
+@@ -0,0 +1,34 @@
++/*
++NOTE: Usage of x/params to manage parameters is deprecated in favor of x/gov
++controlled execution of MsgUpdateParams messages. These types remains solely
++for migration purposes and will be removed in a future release.
++[#3621](https://github.com/cosmos/ibc-go/issues/3621)
++*/
++package types
++
++import (
++	"fmt"
++
++	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
++)
++
++// ParamKeyTable type declaration for parameters
++func ParamKeyTable() paramtypes.KeyTable {
++	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
++}
++
++// ParamSetPairs implements params.ParamSet
++func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
++	return paramtypes.ParamSetPairs{
++		paramtypes.NewParamSetPair(KeyControllerEnabled, &p.ControllerEnabled, validateEnabledTypeLegacy),
++	}
++}
++
++func validateEnabledTypeLegacy(i any) error {
++	_, ok := i.(bool)
++	if !ok {
++		return fmt.Errorf("invalid parameter type: %T", i)
++	}
++
++	return nil
++}
+diff --git a/modules/apps/27-interchain-accounts/host/types/terra_params_legacy.go b/modules/apps/27-interchain-accounts/host/types/terra_params_legacy.go
+new file mode 100644
+index 0000000..b14a761
+--- /dev/null
++++ b/modules/apps/27-interchain-accounts/host/types/terra_params_legacy.go
+@@ -0,0 +1,52 @@
++/*
++NOTE: Usage of x/params to manage parameters is deprecated in favor of x/gov
++controlled execution of MsgUpdateParams messages. These types remains solely
++for migration purposes and will be removed in a future release.
++[#3621](https://github.com/cosmos/ibc-go/issues/3621)
++*/
++
++package types
++
++import (
++	"fmt"
++	"strings"
++
++	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
++)
++
++// ParamKeyTable type declaration for parameters
++func ParamKeyTable() paramtypes.KeyTable {
++	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
++}
++
++// ParamSetPairs implements params.ParamSet
++func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
++	return paramtypes.ParamSetPairs{
++		paramtypes.NewParamSetPair(KeyHostEnabled, &p.HostEnabled, validateEnabledType),
++		paramtypes.NewParamSetPair(KeyAllowMessages, &p.AllowMessages, validateAllowlistLegacy),
++	}
++}
++
++func validateEnabledType(i any) error {
++	_, ok := i.(bool)
++	if !ok {
++		return fmt.Errorf("invalid parameter type: %T", i)
++	}
++
++	return nil
++}
++
++func validateAllowlistLegacy(i any) error {
++	allowMsgs, ok := i.([]string)
++	if !ok {
++		return fmt.Errorf("invalid parameter type: %T", i)
++	}
++
++	for _, typeURL := range allowMsgs {
++		if strings.TrimSpace(typeURL) == "" {
++			return fmt.Errorf("parameter must not contain empty strings: %s", allowMsgs)
++		}
++	}
++
++	return nil
++}
+diff --git a/modules/apps/transfer/types/terra_params_legacy.go b/modules/apps/transfer/types/terra_params_legacy.go
+new file mode 100644
+index 0000000..fdad9d2
+--- /dev/null
++++ b/modules/apps/transfer/types/terra_params_legacy.go
+@@ -0,0 +1,35 @@
++/*
++NOTE: Usage of x/params to manage parameters is deprecated in favor of x/gov
++controlled execution of MsgUpdateParams messages. These types remains solely
++for migration purposes and will be removed in a future release.
++[#3621](https://github.com/cosmos/ibc-go/issues/3621)
++*/
++package types
++
++import (
++	"fmt"
++
++	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
++)
++
++// ParamKeyTable type declaration for parameters
++func ParamKeyTable() paramtypes.KeyTable {
++	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
++}
++
++// ParamSetPairs implements params.ParamSet
++func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
++	return paramtypes.ParamSetPairs{
++		paramtypes.NewParamSetPair(KeySendEnabled, &p.SendEnabled, validateEnabledTypeLegacy),
++		paramtypes.NewParamSetPair(KeyReceiveEnabled, &p.ReceiveEnabled, validateEnabledTypeLegacy),
++	}
++}
++
++func validateEnabledTypeLegacy(i any) error {
++	_, ok := i.(bool)
++	if !ok {
++		return fmt.Errorf("invalid parameter type: %T", i)
++	}
++
++	return nil
++}
+diff --git a/modules/core/02-client/types/terra_params_legacy.go b/modules/core/02-client/types/terra_params_legacy.go
+new file mode 100644
+index 0000000..aff0218
+--- /dev/null
++++ b/modules/core/02-client/types/terra_params_legacy.go
+@@ -0,0 +1,34 @@
++/*
++NOTE: Usage of x/params to manage parameters is deprecated in favor of x/gov
++controlled execution of MsgUpdateParams messages. These types remains solely
++for migration purposes and will be removed in a future release.
++[#3621](https://github.com/cosmos/ibc-go/issues/3621)
++*/
++package types
++
++import (
++	"fmt"
++
++	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
++)
++
++// ParamKeyTable type declaration for parameters
++func ParamKeyTable() paramtypes.KeyTable {
++	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
++}
++
++// ParamSetPairs implements params.ParamSet
++func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
++	return paramtypes.ParamSetPairs{
++		paramtypes.NewParamSetPair(KeyAllowedClients, &p.AllowedClients, validateClientsLegacy),
++	}
++}
++
++func validateClientsLegacy(i any) error {
++	clients, ok := i.([]string)
++	if !ok {
++		return fmt.Errorf("invalid parameter type: %T", i)
++	}
++
++	return validateClients(clients)
++}
+diff --git a/modules/core/03-connection/types/terra_params_legacy.go b/modules/core/03-connection/types/terra_params_legacy.go
+new file mode 100644
+index 0000000..721962f
+--- /dev/null
++++ b/modules/core/03-connection/types/terra_params_legacy.go
+@@ -0,0 +1,35 @@
++/*
++NOTE: Usage of x/params to manage parameters is deprecated in favor of x/gov
++controlled execution of MsgUpdateParams messages. These types remains solely
++for migration purposes and will be removed in a future release.
++[#3621](https://github.com/cosmos/ibc-go/issues/3621)
++*/
++package types
++
++import (
++	"fmt"
++
++	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
++)
++
++// KeyMaxExpectedTimePerBlock is store's key for MaxExpectedTimePerBlock parameter
++
++// ParamKeyTable type declaration for parameters
++func ParamKeyTable() paramtypes.KeyTable {
++	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
++}
++
++// ParamSetPairs implements params.ParamSet
++func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
++	return paramtypes.ParamSetPairs{
++		paramtypes.NewParamSetPair(KeyMaxExpectedTimePerBlock, &p.MaxExpectedTimePerBlock, validateParams),
++	}
++}
++
++func validateParams(i any) error {
++	_, ok := i.(uint64)
++	if !ok {
++		return fmt.Errorf("invalid parameter. expected %T, got type: %T", uint64(1), i)
++	}
++	return nil
++}

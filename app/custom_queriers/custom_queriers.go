@@ -7,8 +7,8 @@ import (
 
 	"github.com/CosmWasm/wasmd/x/wasm"
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
-	alliancebindings "github.com/terra-money/alliance/x/alliance/bindings"
-	alliancekeeper "github.com/terra-money/alliance/x/alliance/keeper"
+	alliancebindings "github.com/terra-money/core/v2/x/alliance/bindings"
+	alliancekeeper "github.com/terra-money/core/v2/x/alliance/keeper"
 	tokenfactorybindings "github.com/terra-money/core/v2/x/tokenfactory/bindings"
 	tokenfactorykeeper "github.com/terra-money/core/v2/x/tokenfactory/keeper"
 

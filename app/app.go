@@ -17,14 +17,15 @@ import (
 
 	"github.com/terra-money/core/v2/app/custom_queriers"
 	"github.com/terra-money/core/v2/app/keepers"
+	"github.com/terra-money/core/v2/app/recoverylock"
 
 	"cosmossdk.io/client/v2/autocli"
 	"cosmossdk.io/core/appmodule"
-	"cosmossdk.io/log"
+	"cosmossdk.io/log/v2"
 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
 
-	storetypes "cosmossdk.io/store/types"
 	dbm "github.com/cosmos/cosmos-db"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
@@ -45,7 +46,7 @@ import (
 	govclient "github.com/cosmos/cosmos-sdk/x/gov/client"
 	paramsclient "github.com/cosmos/cosmos-sdk/x/params/client"
 	paramstypes "github.com/cosmos/cosmos-sdk/x/params/types"
-	allianceclient "github.com/terra-money/alliance/x/alliance/client"
+	allianceclient "github.com/terra-money/core/v2/x/alliance/client"
 
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
@@ -95,8 +96,7 @@ type TerraApp struct {
 	invCheckPeriod uint
 
 	// the module manager
-	mm           *module.Manager
-	basicManager module.BasicManager
+	mm *module.Manager
 	// the configurator
 	configurator module.Configurator
 }
@@ -105,7 +105,7 @@ type TerraApp struct {
 func NewTerraApp(
 	logger log.Logger,
 	db dbm.DB,
-	traceStore io.Writer,
+	_ io.Writer,
 	loadLatest bool,
 	skipUpgradeHeights map[int64]bool,
 	homePath string,
@@ -119,8 +119,9 @@ func NewTerraApp(
 	cdc := encodingConfig.Amino
 	interfaceRegistry := encodingConfig.InterfaceRegistry
 
+	baseAppOptions = append(baseAppOptions, baseapp.SetOptimisticExecution())
 	bApp := baseapp.NewBaseApp(terraappconfig.AppName, logger, db, encodingConfig.TxConfig.TxDecoder(), baseAppOptions...)
-	bApp.SetCommitMultiStoreTracer(traceStore)
+
 	bApp.SetVersion(version.Version)
 	bApp.SetInterfaceRegistry(interfaceRegistry)
 	bApp.SetTxEncoder(encodingConfig.TxConfig.TxEncoder())
@@ -145,11 +146,9 @@ func NewTerraApp(
 	app.memKeys = app.Keepers.GetMemoryStoreKey()
 	bApp.SetParamStore(&app.Keepers.ConsensusParamsKeeper.ParamsStore)
 
-	// TODO: Verify if this is needed
-	baseAppOptions = append(baseAppOptions, baseapp.SetOptimisticExecution())
-
 	// upgrade handlers
-	app.configurator = module.NewConfigurator(app.appCodec, app.MsgServiceRouter(), app.GRPCQueryRouter())
+	lock := app.Keepers.RecoveryLock
+	app.configurator = module.NewConfigurator(app.appCodec, recoverylock.MsgServices{Inner: app.MsgServiceRouter(), L: lock}, app.GRPCQueryRouter())
 
 	/****  Module Options ****/
 
@@ -160,6 +159,7 @@ func NewTerraApp(
 	app.mm = module.NewManager(appModules(app, encodingConfig, skipGenesisInvariants)...)
 
 	// NOTE: Any module instantiated in the module manager that is later modified
+	app.mm.SetOrderPreBlockers(preBlockersOrder...)
 	// must be passed by reference here.
 	app.mm.SetOrderBeginBlockers(beginBlockersOrder...)
 
@@ -190,13 +190,14 @@ func NewTerraApp(
 			HandlerOptions: cosmosante.HandlerOptions{
 				AccountKeeper:   app.Keepers.AccountKeeper,
 				BankKeeper:      app.Keepers.BankKeeper,
-				FeegrantKeeper:  app.Keepers.FeeGrantKeeper,
+				FeegrantKeeper:  recoverylock.FeeGrants{FeegrantKeeper: app.Keepers.FeeGrantKeeper, L: lock},
 				SignModeHandler: encodingConfig.TxConfig.SignModeHandler(),
 				SigGasConsumer:  cosmosante.DefaultSigVerificationGasConsumer,
 			},
 			BankKeeper:            app.Keepers.BankKeeper,
 			FeeShareKeeper:        app.Keepers.FeeShareKeeper,
 			IBCkeeper:             app.Keepers.IBCKeeper,
+			RecoveryLock:          lock,
 			TXCounterStoreService: txCounterStoreService,
 			NodeConfig:            wasmConfig,
 			Codec:                 encodingConfig.Marshaler,
@@ -225,15 +226,6 @@ func NewTerraApp(
 		if err := app.LoadLatestVersion(); err != nil {
 			tmos.Exit(err.Error())
 		}
-
-		// Initialize and seal the capability keeper so all persistent capabilities
-		// are loaded in-memory and prevent any further modules from creating scoped
-		// sub-keepers.
-		// This must be done during creation of baseapp rather than in InitChain so
-		// that in-memory capabilities get regenerated on app restart.
-		// Note that since this reads from the store, we can only perform it when
-		// `loadLatest` is set to true.
-		app.Keepers.CapabilityKeeper.Seal()
 	}
 
 	return app
@@ -302,7 +294,7 @@ func RegisterSwaggerAPI(rtr *mux.Router) {
 
 // RegisterNodeService implements types.Application.
 func (app *TerraApp) RegisterNodeService(clientCtx client.Context, config config.Config) {
-	nodeservice.RegisterNodeService(clientCtx, app.GRPCQueryRouter(), config)
+	nodeservice.RegisterNodeService(clientCtx, app.GRPCQueryRouter(), config, app.CommitMultiStore().EarliestVersion)
 }
 
 // RegisterTendermintService implements types.Application.
@@ -407,7 +399,7 @@ func (app TerraApp) GetAppCodec() codec.Codec {
 
 // DefaultGenesis returns a default genesis from the registered AppModuleBasic's.
 func (a *TerraApp) DefaultGenesis() map[string]json.RawMessage {
-	return a.basicManager.DefaultGenesis(a.appCodec)
+	return NewDefaultGenesisState(a.appCodec)
 }
 
 // LegacyAmino returns SimApp's amino codec.

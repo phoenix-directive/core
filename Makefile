@@ -2,22 +2,31 @@
 
 BRANCH := $(shell git rev-parse --abbrev-ref HEAD)
 COMMIT := $(shell git log -1 --format='%H')
+# Use the HEAD commit timestamp; callers can override it for reproducible builds.
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct)
+UNAME_S := $(shell uname -s)
+# Release archives require GNU tar (brew install gnu-tar on macOS).
+ifeq ($(UNAME_S),Darwin)
+  TAR ?= gtar
+else
+  TAR ?= tar
+endif
 LEDGER_ENABLED ?= true
 BINDIR ?= $(GOPATH)/bin
 BUILDDIR ?= $(CURDIR)/build
 DOCKER := $(shell which docker)
 SHA256_CMD = sha256sum
-GO_VERSION ?= "1.25.14"
+GO_VERSION ?= "1.27.5"
 # don't override user values
 ifeq (,$(VERSION))
-  VERSION := $(shell git describe --tags)
+  VERSION := $(shell cat PLEDGE_VERSION)
   # if VERSION is empty, then populate it with branch's name and raw commit hash
   ifeq (,$(VERSION))
     VERSION := $(BRANCH)-$(COMMIT)
   endif
 endif
 
-TM_VERSION := $(shell go list -m github.com/cometbft/cometbft | sed 's:.* ::')
+TM_VERSION = $(shell go list -m github.com/cometbft/cometbft | sed 's:.* ::')
 
 export GO111MODULE = on
 
@@ -109,12 +118,12 @@ endif
 
 all: install lint test
 
-build: go.sum
-ifeq ($(OS),Windows_NT)
-	exit 1
-else
-	go build -mod=readonly $(BUILD_FLAGS) -o build/terrad ./cmd/terrad
-endif
+.PHONY: build install network-daemon
+build:
+	@scripts/build-pledge build
+
+network-daemon:
+	@scripts/build-pledge network-daemon
 
 build/linux/amd64:
 	GOOS=linux GOARCH=amd64 go build -mod=readonly $(BUILD_FLAGS) -o "$@/terrad" ./cmd/terrad
@@ -133,7 +142,12 @@ build/windows/amd64:
 
 build-release: build/linux/amd64 build/linux/arm64 build/darwin/amd64 build/darwin/arm64 build/windows/amd64
 
-build-linux:
+# Materialise the checksum-locked, locally patched modules in .deps.
+# scripts/prepare-deps is a no-op when .deps already matches scripts/deps.
+deps:
+	@scripts/prepare-deps
+
+build-linux: deps
 	mkdir -p $(BUILDDIR)
 	docker build --no-cache --tag terramoney/core ./
 	docker create --name temp terramoney/core:latest
@@ -148,7 +162,21 @@ build-linux-with-shared-library:
 	docker cp temp:/lib/libwasmvm.so $(BUILDDIR)/
 	docker rm temp
 
-build-release-amd64: go.sum $(BUILDDIR)/
+check-release-tar:
+	@$(TAR) --version 2>/dev/null | grep -q 'GNU tar' || { \
+		echo "Error: release archives require GNU tar (TAR=$(TAR))." >&2; \
+		if [ "$(UNAME_S)" = "Darwin" ]; then \
+			echo "Install it with: brew install gnu-tar" >&2; \
+		else \
+			echo "Install GNU tar and set TAR to its executable." >&2; \
+		fi; \
+		exit 1; \
+	}
+
+.PHONY: check-release-tar
+
+build-release-amd64: check-release-tar deps go.sum
+	mkdir -p "$(BUILDDIR)/release"
 	$(DOCKER) buildx create --name core-builder || true
 	$(DOCKER) buildx use core-builder
 	$(DOCKER) buildx build \
@@ -162,11 +190,15 @@ build-release-amd64: go.sum $(BUILDDIR)/
 	$(DOCKER) rm -f core-builder || true
 	$(DOCKER) create -ti --name core-builder core:local-amd64
 	$(DOCKER) cp core-builder:/usr/local/bin/terrad $(BUILDDIR)/release/terrad
-	tar -czvf $(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar.gz -C $(BUILDDIR)/release/ terrad
+	$(TAR) --format=ustar --sort=name --numeric-owner --owner=0 --group=0 \
+		--mode=0755 --mtime="@$(SOURCE_DATE_EPOCH)" \
+		-cf "$(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar" -C "$(BUILDDIR)/release/" terrad
+	gzip -n -9 -f "$(BUILDDIR)/release/terra_$(VERSION)_Linux_x86_64.tar"
 	rm $(BUILDDIR)/release/terrad
 	$(DOCKER) rm -f core-builder
 
-build-release-arm64: go.sum $(BUILDDIR)/
+build-release-arm64: check-release-tar deps go.sum
+	mkdir -p "$(BUILDDIR)/release"
 	$(DOCKER) buildx create --name core-builder  || true
 	$(DOCKER) buildx use core-builder 
 	$(DOCKER) buildx build \
@@ -180,14 +212,17 @@ build-release-arm64: go.sum $(BUILDDIR)/
 	$(DOCKER) rm -f core-builder || true
 	$(DOCKER) create -ti --name core-builder core:local-arm64
 	$(DOCKER) cp core-builder:/usr/local/bin/terrad $(BUILDDIR)/release/terrad 
-	tar -czvf $(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar.gz -C $(BUILDDIR)/release/ terrad 
+	$(TAR) --format=ustar --sort=name --numeric-owner --owner=0 --group=0 \
+		--mode=0755 --mtime="@$(SOURCE_DATE_EPOCH)" \
+		-cf "$(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar" -C "$(BUILDDIR)/release/" terrad
+	gzip -n -9 -f "$(BUILDDIR)/release/terra_$(VERSION)_Linux_arm64.tar"
 	rm $(BUILDDIR)/release/terrad
 	$(DOCKER) rm -f core-builder
 
-install: go.sum 
-	go install -mod=readonly $(BUILD_FLAGS) ./cmd/terrad
+install:
+	@scripts/build-pledge install
 
-.PHONY: build build-linux install
+.PHONY: build build-linux install deps
 
 ###############################################################################
 ###                                Protobuf                                 ###

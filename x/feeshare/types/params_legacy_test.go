@@ -5,19 +5,7 @@ import (
 
 	math "cosmossdk.io/math"
 	"github.com/stretchr/testify/require"
-
-	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
 )
-
-func TestLegacyParamKeyTable(t *testing.T) {
-	require.IsType(t, paramtypes.KeyTable{}, ParamKeyTable())
-	require.NotEmpty(t, ParamKeyTable())
-}
-
-func TestLegacyParamSetPairs(t *testing.T) {
-	params := DefaultParams()
-	require.NotEmpty(t, params.ParamSetPairs())
-}
 
 func TestLegacyParamsValidate(t *testing.T) {
 	devShares := math.LegacyNewDecWithPrec(60, 2)

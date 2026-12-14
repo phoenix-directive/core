@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	alliancebindings "github.com/terra-money/alliance/x/alliance/bindings"
-	"github.com/terra-money/alliance/x/alliance/bindings/types"
+	alliancebindings "github.com/terra-money/core/v2/x/alliance/bindings"
+	"github.com/terra-money/core/v2/x/alliance/bindings/types"
 	"github.com/terra-money/core/v2/x/tokenfactory/bindings"
 	types2 "github.com/terra-money/core/v2/x/tokenfactory/bindings/types"
 

@@ -1,0 +1,186 @@
+--- a/node/setup.go
++++ b/node/setup.go
+@@ -4,4 +4,5 @@
+ 	"bytes"
+ 	"context"
++	"crypto/sha256"
+ 	"errors"
+ 	"fmt"
+@@ -558,21 +559,7 @@
+ 	genesisDocProvider GenesisDocProvider,
+ ) (sm.State, *types.GenesisDoc, error) {
+-	// Get genesis doc
+-	genDoc, err := loadGenesisDoc(stateDB)
+-	if err != nil {
+-		genDoc, err = genesisDocProvider()
+-		if err != nil {
+-			return sm.State{}, nil, err
+-		}
+-
+-		err = genDoc.ValidateAndComplete()
+-		if err != nil {
+-			return sm.State{}, nil, fmt.Errorf("error in genesis doc: %w", err)
+-		}
+-		// save genesis doc to prevent a certain class of user errors (e.g. when it
+-		// was changed, accidentally or not). Also good for audit trail.
+-		if err := saveGenesisDoc(stateDB, genDoc); err != nil {
+-			return sm.State{}, nil, err
+-		}
++	genDoc, err := genesisDocForStateDB(stateDB, genesisDocProvider)
++	if err != nil {
++		return sm.State{}, nil, err
+ 	}
+ 	stateStore := sm.NewStore(stateDB, sm.StoreOptions{
+@@ -586,28 +573,73 @@
+ }
+ 
+-// panics if failed to unmarshal bytes
+-func loadGenesisDoc(db dbm.DB) (*types.GenesisDoc, error) {
+-	b, err := db.Get(genesisDocKey)
+-	if err != nil {
+-		panic(err)
+-	}
+-	if len(b) == 0 {
+-		return nil, errors.New("genesis doc not found")
+-	}
+-	var genDoc *types.GenesisDoc
+-	err = cmtjson.Unmarshal(b, &genDoc)
+-	if err != nil {
+-		panic(fmt.Sprintf("Failed to load genesis doc due to unmarshaling error: %v (bytes: %X)", err, b))
+-	}
+-	return genDoc, nil
+-}
+-
+-// panics if failed to marshal the given genesis document
+-func saveGenesisDoc(db dbm.DB, genDoc *types.GenesisDoc) error {
+-	b, err := cmtjson.Marshal(genDoc)
+-	if err != nil {
+-		return fmt.Errorf("failed to save genesis doc due to marshaling error: %w", err)
+-	}
+-	return db.SetSync(genesisDocKey, b)
++// Keep pre-existing databases and small genesis documents on Comet's original
++// format. For larger app states store the original header and a SHA-256
++// commitment in one small record. The provider supplies the application bytes
++// for InitChain and the genesis RPC, including when the process restarts.
++const maxInlineGenesisAppState = 16 << 20
++
++var genesisReferenceKey = []byte("pledgeway/genesis-reference/v1")
++
++func genesisDocForStateDB(db dbm.DB, provider GenesisDocProvider) (*types.GenesisDoc, error) {
++	inline, err := db.Get(genesisDocKey)
++	if err != nil {
++		return nil, err
++	}
++	if len(inline) != 0 {
++		var doc types.GenesisDoc
++		if err := cmtjson.Unmarshal(inline, &doc); err != nil {
++			return nil, fmt.Errorf("decode cached genesis: %w", err)
++		}
++		return &doc, nil
++	}
++
++	ref, err := db.Get(genesisReferenceKey)
++	if err != nil {
++		return nil, err
++	}
++	doc, err := provider()
++	if err != nil {
++		return nil, err
++	}
++	if doc == nil {
++		return nil, errors.New("genesis provider returned no document")
++	}
++	if ref != nil {
++		if len(ref) <= sha256.Size {
++			return nil, errors.New("invalid genesis reference")
++		}
++		sum := sha256.Sum256(doc.AppState)
++		if !bytes.Equal(ref[:sha256.Size], sum[:]) {
++			return nil, errors.New("genesis application state differs from the recorded checksum")
++		}
++		// The persisted header remains authoritative across binary upgrades,
++		// just as it is when reading a legacy inline document.
++		var header types.GenesisDoc
++		if err := cmtjson.Unmarshal(ref[sha256.Size:], &header); err != nil {
++			return nil, fmt.Errorf("decode genesis reference: %w", err)
++		}
++		header.AppState = doc.AppState
++		return &header, nil
++	}
++
++	if err := doc.ValidateAndComplete(); err != nil {
++		return nil, fmt.Errorf("error in genesis doc: %w", err)
++	}
++	if len(doc.AppState) <= maxInlineGenesisAppState {
++		b, err := cmtjson.Marshal(doc)
++		if err != nil {
++			return nil, err
++		}
++		return doc, db.SetSync(genesisDocKey, b)
++	}
++
++	header := *doc
++	header.AppState = nil
++	b, err := cmtjson.Marshal(&header)
++	if err != nil {
++		return nil, err
++	}
++	sum := sha256.Sum256(doc.AppState)
++	return doc, db.SetSync(genesisReferenceKey, append(sum[:], b...))
+ }
+ 
+--- /dev/null
++++ b/node/genesis_reference_test.go
+@@ -0,0 +1,52 @@
++package node
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"testing"
++	"time"
++
++	dbm "github.com/cometbft/cometbft-db"
++	"github.com/cometbft/cometbft/types"
++	"github.com/stretchr/testify/require"
++)
++
++func TestGenesisReferenceRestart(t *testing.T) {
++	db := dbm.NewMemDB()
++	defer db.Close()
++	app := json.RawMessage(append(bytes.Repeat([]byte(" "), maxInlineGenesisAppState), '{', '}'))
++	document := types.GenesisDoc{ChainID: "private-rehearsal", GenesisTime: time.Unix(1, 0).UTC(), AppHash: []byte{1}, AppState: app}
++	provider := func() (*types.GenesisDoc, error) { d := document; return &d, nil }
++	first, err := genesisDocForStateDB(db, provider)
++	require.NoError(t, err)
++	inline, err := db.Get(genesisDocKey)
++	require.NoError(t, err)
++	require.Empty(t, inline)
++	ref, err := db.Get(genesisReferenceKey)
++	require.NoError(t, err)
++	require.Less(t, len(ref), 4096)
++	document.ChainID = "changed-on-disk"
++	second, err := genesisDocForStateDB(db, provider)
++	require.NoError(t, err)
++	require.Equal(t, first, second)
++	document.AppState = json.RawMessage(`{}`)
++	_, err = genesisDocForStateDB(db, provider)
++	require.ErrorContains(t, err, "differs from the recorded checksum")
++	after, err := db.Get(genesisReferenceKey)
++	require.NoError(t, err)
++	require.Equal(t, ref, after)
++}
++
++func TestGenesisReferenceInlineCompatibility(t *testing.T) {
++	db := dbm.NewMemDB()
++	defer db.Close()
++	doc := &types.GenesisDoc{ChainID: "inline", GenesisTime: time.Unix(1, 0).UTC(), AppHash: []byte{1}, AppState: json.RawMessage(`{}`)}
++	first, err := genesisDocForStateDB(db, func() (*types.GenesisDoc, error) { return doc, nil })
++	require.NoError(t, err)
++	second, err := genesisDocForStateDB(db, func() (*types.GenesisDoc, error) {
++		return nil, errors.New("provider unavailable")
++	})
++	require.NoError(t, err)
++	require.Equal(t, first, second)
++}

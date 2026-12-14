@@ -1,0 +1,299 @@
+syntax = "proto3";
+package phoenix.liquidstaking.v1;
+
+import "cosmos/base/query/v1beta1/pagination.proto";
+import "cosmos_proto/cosmos.proto";
+import "gogoproto/gogo.proto";
+import "google/api/annotations.proto";
+import "phoenix/liquidstaking/v1/liquidstaking.proto";
+
+option go_package = "github.com/terra-money/core/v2/x/liquidstaking/types";
+
+// Query is the liquid staking query service.
+service Query {
+  // Params returns the module parameters.
+  rpc Params(QueryParamsRequest) returns (QueryParamsResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/params";
+  }
+  // Pool returns backing, supply, accounts and the pause state.
+  rpc Pool(QueryPoolRequest) returns (QueryPoolResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/pool";
+  }
+  // Epoch returns the schedule and the last boundary report.
+  rpc Epoch(QueryEpochRequest) returns (QueryEpochResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/epoch";
+  }
+  // Policy returns the active and scheduled revisions.
+  rpc Policy(QueryPolicyRequest) returns (QueryPolicyResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/policy";
+  }
+  // Targets returns each tracked validator's delegation and target.
+  rpc Targets(QueryTargetsRequest) returns (QueryTargetsResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/targets";
+  }
+  // Batch returns one exit batch and its unbonding entries.
+  rpc Batch(QueryBatchRequest) returns (QueryBatchResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/batches/{id}";
+  }
+  // Batches lists exit batches.
+  rpc Batches(QueryBatchesRequest) returns (QueryBatchesResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/batches";
+  }
+  // Redemptions lists one recipient's redemption records.
+  rpc Redemptions(QueryRedemptionsRequest) returns (QueryRedemptionsResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/redemptions/{recipient}";
+  }
+  // Checkpoints lists settlement checkpoints.
+  rpc Checkpoints(QueryCheckpointsRequest) returns (QueryCheckpointsResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/checkpoints";
+  }
+  // Movement returns the redelegation plan, the epoch's flows, the departed
+  // stake still liable and the reserve it requires.
+  rpc Movement(QueryMovementRequest) returns (QueryMovementResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/movement";
+  }
+
+  // Allocation returns the unfinished division of a closed batch over its
+  // records. pending is false when every closed batch is fully divided.
+  rpc Allocation(QueryAllocationRequest) returns (QueryAllocationResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/allocation";
+  }
+
+  // Arrivals returns the record of stake the module added to one validator.
+  rpc Arrivals(QueryArrivalsRequest) returns (QueryArrivalsResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/arrivals/{validator}";
+  }
+}
+
+// QueryParamsRequest is the request for Query/Params.
+message QueryParamsRequest {}
+
+// QueryParamsResponse is the response for Query/Params.
+message QueryParamsResponse {
+  Params params = 1 [(gogoproto.nullable) = false];
+}
+
+// QueryPoolRequest is the request for Query/Pool.
+message QueryPoolRequest {}
+
+// QueryPoolResponse is the response for Query/Pool.
+message QueryPoolResponse {
+  // backing is the token value of the module's delegations, rounded down.
+  string backing = 1 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string supply = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // rate is backing divided by supply, zero while supply is zero.
+  string rate = 3 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+  string receipt_denom = 4;
+  string bond_denom = 5;
+  string delegator_address = 6 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string rewards_address = 7 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string claims_address = 8 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // pending_rewards is the bond-denom balance of the rewards account.
+  string pending_rewards = 9 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // queued_shares is the open batch's shares.
+  string queued_shares = 10 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  SettlementState settlement = 11 [(gogoproto.nullable) = false];
+  PauseState pause = 12 [(gogoproto.nullable) = false];
+  // accounting is the module's own totals, which the invariant check compares
+  // with the bank and staking state.
+  Accounting accounting = 13 [(gogoproto.nullable) = false];
+}
+
+// QueryEpochRequest is the request for Query/Epoch.
+message QueryEpochRequest {}
+
+// QueryEpochResponse is the response for Query/Epoch.
+message QueryEpochResponse {
+  EpochState epoch = 1 [(gogoproto.nullable) = false];
+  // length_seconds is the epoch length derived from the staking parameters.
+  int64 length_seconds = 2;
+  BoundaryReport last_report = 3 [(gogoproto.nullable) = false];
+}
+
+// QueryPolicyRequest is the request for Query/Policy.
+message QueryPolicyRequest {}
+
+// QueryPolicyResponse is the response for Query/Policy.
+message QueryPolicyResponse {
+  PolicyRevision active = 1;
+  repeated PolicyRevision scheduled = 2 [(gogoproto.nullable) = false];
+}
+
+// QueryTargetsRequest is the request for Query/Targets.
+message QueryTargetsRequest {}
+
+// ValidatorTarget is one validator's position against its target.
+message ValidatorTarget {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  uint64 weight = 2;
+  bool eligible = 3;
+  string delegated = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  string target = 5 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // outside_stake is the validator's tokens less the value of the module's
+  // delegation to it.
+  string outside_stake = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // outside_rank is the validator's place, from 1, among the candidates native
+  // staking would rank on outside stake alone. Zero means it is no candidate.
+  uint32 outside_rank = 7;
+  // pinned is set when the module holds stake at a validator that ranks
+  // outside the active-set size on outside stake.
+  bool pinned = 8;
+  // reason says why the validator receives no stake now. Empty when eligible.
+  string reason = 9;
+  // uncapped_target is the target by weight alone, before the ceilings.
+  string uncapped_target = 10 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // headroom is how much more the validator may receive under the ceilings.
+  // It is omitted when no ceiling is set.
+  string headroom = 11 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int"
+  ];
+}
+
+// QueryTargetsResponse is the response for Query/Targets.
+message QueryTargetsResponse {
+  repeated ValidatorTarget targets = 1 [(gogoproto.nullable) = false];
+  // unassigned is stake no eligible validator can accept under the ceilings.
+  // It stays where it is.
+  string unassigned = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// QueryBatchRequest is the request for Query/Batch.
+message QueryBatchRequest {
+  uint64 id = 1;
+}
+
+// QueryBatchResponse is the response for Query/Batch.
+message QueryBatchResponse {
+  Batch batch = 1 [(gogoproto.nullable) = false];
+  repeated UnbondingEntry entries = 2 [(gogoproto.nullable) = false];
+  repeated CompletionReceipt receipts = 3 [(gogoproto.nullable) = false];
+}
+
+// QueryBatchesRequest is the request for Query/Batches.
+message QueryBatchesRequest {
+  cosmos.base.query.v1beta1.PageRequest pagination = 1;
+}
+
+// QueryBatchesResponse is the response for Query/Batches.
+message QueryBatchesResponse {
+  repeated Batch batches = 1 [(gogoproto.nullable) = false];
+  uint64 open_batch_id = 2;
+  cosmos.base.query.v1beta1.PageResponse pagination = 3;
+}
+
+// QueryRedemptionsRequest is the request for Query/Redemptions.
+message QueryRedemptionsRequest {
+  string recipient = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  cosmos.base.query.v1beta1.PageRequest pagination = 2;
+}
+
+// QueryRedemptionsResponse is the response for Query/Redemptions.
+message QueryRedemptionsResponse {
+  repeated RedemptionRecord records = 1 [(gogoproto.nullable) = false];
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}
+
+// QueryCheckpointsRequest is the request for Query/Checkpoints.
+message QueryCheckpointsRequest {
+  cosmos.base.query.v1beta1.PageRequest pagination = 1;
+}
+
+// QueryCheckpointsResponse is the response for Query/Checkpoints.
+message QueryCheckpointsResponse {
+  repeated Checkpoint checkpoints = 1 [(gogoproto.nullable) = false];
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}
+
+// QueryArrivalsRequest is the request for Query/Arrivals.
+message QueryArrivalsRequest {
+  string validator = 1 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+  cosmos.base.query.v1beta1.PageRequest pagination = 2;
+}
+
+// QueryArrivalsResponse is the response for Query/Arrivals.
+message QueryArrivalsResponse {
+  ArrivalBase base = 1 [(gogoproto.nullable) = false];
+  repeated ArrivalEntry entries = 2 [(gogoproto.nullable) = false];
+  cosmos.base.query.v1beta1.PageResponse pagination = 3;
+}
+
+// QueryAllocationRequest is the request for Query/Allocation.
+message QueryAllocationRequest {}
+
+// QueryAllocationResponse is the response for Query/Allocation.
+message QueryAllocationResponse {
+  bool pending = 1;
+  Allocation allocation = 2 [(gogoproto.nullable) = false];
+}
+
+// QueryMovementRequest is the request for Query/Movement.
+message QueryMovementRequest {}
+
+// QueryMovementResponse is the response for Query/Movement.
+message QueryMovementResponse {
+  MovementState movement = 1 [(gogoproto.nullable) = false];
+  repeated ValidatorFlow flows = 2 [(gogoproto.nullable) = false];
+  repeated DepartedEntry departed = 3 [(gogoproto.nullable) = false];
+  repeated StakeLock locks = 4 [(gogoproto.nullable) = false];
+  repeated ChargedInfraction charged = 5 [(gogoproto.nullable) = false];
+  // departed_stake is the remaining balance of all unexpired entries.
+  string departed_stake = 6 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // reserve_fraction is the larger of the governed reserve and twice the
+  // largest slash fraction.
+  string reserve_fraction = 7 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+  // reserve_required is the backing the module must keep.
+  string reserve_required = 8 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
