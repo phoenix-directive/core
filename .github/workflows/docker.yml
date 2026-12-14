@@ -11,6 +11,14 @@ permissions:
 
 jobs:
   build:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.id == 81114960
     runs-on: ubuntu-latest
 
     steps:

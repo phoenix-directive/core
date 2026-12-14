@@ -14,6 +14,12 @@ permissions:
 
 jobs:
   publish:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

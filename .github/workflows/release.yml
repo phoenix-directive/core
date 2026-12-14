@@ -11,11 +11,17 @@ permissions:
 
 jobs:
   release:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - name: Create release for ${{ github.ref_name }}
@@ -23,9 +29,15 @@ jobs:
 
         
   artifacts:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
-    if: startsWith(github.ref, 'refs/tags/')
     needs: release
     runs-on: ubuntu-latest
     env:
@@ -58,12 +70,18 @@ jobs:
         run: gh release upload ${{ github.ref_name }} ./build/release/*
 
   calculate-checksums:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
     needs: artifacts
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - name: Create build directory
@@ -80,12 +98,18 @@ jobs:
         run: gh release upload ${{github.ref_name}} build/release/checksum.txt --repo ${{github.repository}}
 
   generate-json:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
     needs: calculate-checksums
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - name: Install jq

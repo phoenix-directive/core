@@ -10,7 +10,14 @@ env:
   IMAGE: ghcr.io/pfc-validator/pledge
 jobs:
   build:
-    if: github.repository == 'PFC-Validator/pledge' && contains(fromJSON('["v2.22.1-pledgeway","v2.23","v3"]'), github.ref_name) && github.ref_type == 'branch'
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'branch' &&
+      contains(fromJSON('["v2.22.1-pledgeway","v2.23","v3"]'), github.ref_name)
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +66,14 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:sha-$GITHUB_SHA-$ARCH"
   publish:
+    if: >-
+      github.repository == 'PFC-Validator/pledge' &&
+      github.actor_id == '81114960' &&
+      github.actor == 'PFC-developer' &&
+      github.triggering_actor == 'PFC-developer' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'branch' &&
+      contains(fromJSON('["v2.22.1-pledgeway","v2.23","v3"]'), github.ref_name)
     needs: build
     runs-on: ubuntu-24.04
     steps:
