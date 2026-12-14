@@ -29,6 +29,7 @@ require (
 	github.com/cosmos/go-bip39 v1.0.0
 	github.com/cosmos/gogogateway v1.2.0 // indirect
 	github.com/cosmos/gogoproto v1.7.2
+	github.com/cosmos/iavl v1.2.9
 	github.com/cosmos/ibc-go/modules/capability v1.0.1
 	github.com/cosmos/ledger-cosmos-go v1.0.1 // indirect
 	github.com/golang/protobuf v1.5.4
@@ -212,7 +213,6 @@ require (
 	github.com/cockroachdb/redact v1.1.8 // indirect
 	github.com/cockroachdb/tokenbucket v0.0.0-20250429170803-42689b6311bb // indirect
 	github.com/coinbase/rosetta-sdk-go v0.7.9 // indirect
-	github.com/cosmos/iavl v1.2.9 // indirect
 	github.com/cosmos/ibc-apps/modules/async-icq/v8 v8.0.0
 	github.com/cosmos/ibc-apps/modules/ibc-hooks/v11 v11.0.0
 	github.com/cosmos/ibc-go/v11 v11.2.0
@@ -374,6 +374,8 @@ replace github.com/cosmos/cosmos-sdk => ./.deps/sdk
 replace cosmossdk.io/api => ./.deps/sdk/terra-api
 
 replace github.com/cometbft/cometbft => ./.deps/comet
+
+replace github.com/cosmos/iavl v1.2.9 => ./.deps/iavl
 
 replace github.com/cosmos/ibc-go/v11 => ./.deps/ibc11
 

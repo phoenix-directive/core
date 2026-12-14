@@ -33,6 +33,8 @@ jobs:
       - name: simulate
         run: |
           make simulate
+      - name: Test optimistic execution and IAVL pruning
+        run: go test -mod=readonly -run '^(TestOptimisticExecution|TestIAVLPruningGap|TestIAVLPruningReference)$' ./app
       - name: Test v2.23 upgrade migrations
         run: go test -mod=readonly ./app/upgrades/v2.23
       - name: Test recovery lock

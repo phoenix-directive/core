@@ -74,6 +74,7 @@ def prepare(stage):
 
     modules = [
         ("github.com/cometbft/cometbft@v0.40.1", "comet", ["comet-genesis-reference"]),
+        ("github.com/cosmos/iavl@v1.2.9", "iavl", ["iavl-v1.2.9-pruning"]),
         ("github.com/CosmWasm/wasmd@v0.70.6", "wasmd", ["wasmd-v0.70.6", "wasmd-fee-version"]),
         ("github.com/cosmos/ibc-go/modules/capability@v1.0.1", "capability", ["capability-v1.0.1-sdk55"]),
         ("github.com/cosmos/ibc-go/v11@v11.2.0", "ibc11", ["ibc-v11.2.0-legacy-params"]),
