@@ -15,6 +15,8 @@ Pledge is a Phoenix-derived Cosmos chain. This repository contains the applicati
 
 This is the development candidate for the scheduled `v2.23` upgrade. It runs the existing v2.22.1 feature set on Cosmos SDK 0.55.2, CometBFT 0.40.1, IBC-Go 11.2.0, wasmd 0.70.6 and wasmvm 3.0.10. It retains ICS-29 fee middleware, async ICQ and capabilities, adds governance-controlled IBC transfer rate limiting, and uses Ed25519 consensus.
 
+The [Terra recovery lock](app/recoverylock/README.md) applies only to `phoenix-1` and `pisco-1`. Each requires approved activation and expiry values in its embedded manifest before the daemon can start. Pledge networks run with the lock disabled.
+
 Use macOS or glibc Linux on amd64 or arm64, with Git, Bash, Make, Python 3, a C compiler and Go with toolchain download support. Install Xcode Command Line Tools on macOS, or your distribution’s C development headers on Linux. Go downloads the pinned toolchain and public modules. The build verifies dependency checksums, prepares the patched sources, and installs the matching native Wasm library under your chosen prefix.
 
 ```sh

@@ -1,0 +1,14 @@
+{
+  "chain_id": "pisco-1",
+  "recovery_address": "terra1z308dff2zwldwdurkjgqnx8jm0x4346px9ur4z",
+  "fee_payers": [
+    "terra1z23gvlaps2hfef07vsszjwfnq3w480aslywqk9",
+    "terra1elg9d4eshwk8u02zrmzvgnnug0rqujzaf048wm"
+  ],
+  "activation_height": "SET_BEFORE_TAG",
+  "expiry_time": "SET_BEFORE_TAG",
+  "list_sha256": "29feed38b2385110de59d62be15f1c5dc45f5fc4985e6d4c16b144d75e75001b",
+  "list_count": 5,
+  "exit_codes": [],
+  "test_values": false
+}

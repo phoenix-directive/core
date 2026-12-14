@@ -109,6 +109,7 @@ import (
 	liquidstakingtypes "github.com/terra-money/core/v2/x/liquidstaking/types"
 
 	terraappconfig "github.com/terra-money/core/v2/app/config"
+	"github.com/terra-money/core/v2/app/recoverylock"
 	// unnamed import of statik for swagger UI support
 	_ "github.com/terra-money/core/v2/client/docs/statik"
 )
@@ -144,6 +145,8 @@ type transferHooks struct {
 }
 
 type TerraAppKeepers struct {
+	RecoveryLock *recoverylock.Lock
+
 	CapabilityKeeper *capabilitykeeper.Keeper
 	ICQKeeper        icqkeeper.Keeper
 	IBCFeeKeeper     ibcfeekeeper.Keeper
@@ -244,11 +247,19 @@ func NewTerraAppKeepers(
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		logger,
 	)
+	lockCodec := keepers.AccountKeeper.AddressCodec()
+	lockDistr := &recoverylock.LazyDistribution{}
+	lockWasm := &recoverylock.LazyWasm{}
+	chainID := baseApp.ChainID()
+	lock := recoverylock.New(chainID, recoverylock.MustConfig(chainID, keepers.ModuleAccountAddrs()), appCodec, lockCodec, lockDistr, lockWasm, baseApp.LastBlockHeight)
+	keepers.RecoveryLock = lock
+	keepers.BankKeeper.AppendSendRestriction(lock.SendRestriction())
+	internalRouter := recoverylock.Router{Inner: baseApp.MsgServiceRouter(), L: lock}
 	keepers.StakingKeeper = stakingkeeper.NewKeeper(
 		appCodec,
 		runtime.NewKVStoreService(keys[stakingtypes.StoreKey]),
 		keepers.AccountKeeper,
-		keepers.BankKeeper,
+		recoverylock.StakingBank{BankKeeper: keepers.BankKeeper, L: lock},
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		authcodec.NewBech32Codec(sdkConfig.GetBech32ValidatorAddrPrefix()),
 		authcodec.NewBech32Codec(sdkConfig.GetBech32ConsensusAddrPrefix()),
@@ -271,6 +282,7 @@ func NewTerraAppKeepers(
 		authtypes.FeeCollectorName,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
+	lockDistr.Keeper = &keepers.DistrKeeper
 	keepers.SlashingKeeper = slashingkeeper.NewKeeper(
 		appCodec,
 		cdc,
@@ -332,6 +344,7 @@ func NewTerraAppKeepers(
 	// NOTE: stakingKeeper above is passed by reference, so that it will contain these hooks
 	keepers.StakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
+			recoverylock.StakingHooks{L: lock, D: &keepers.DistrKeeper},
 			keepers.DistrKeeper.Hooks(),
 			keepers.SlashingKeeper.Hooks(),
 			keepers.AllianceKeeper.StakingHooks(),
@@ -363,7 +376,7 @@ func NewTerraAppKeepers(
 	keepers.AuthzKeeper = authzkeeper.NewKeeper(
 		runtime.NewKVStoreService(keys[authzkeeper.StoreKey]),
 		appCodec,
-		baseApp.MsgServiceRouter(),
+		internalRouter,
 		keepers.AccountKeeper,
 	)
 
@@ -382,7 +395,7 @@ func NewTerraAppKeepers(
 	keepers.Ics20WasmHooks = &wasmHooks
 	keepers.HooksICS4Wrapper = ibchooks.NewICS4Middleware(
 		keepers.IBCKeeper.ChannelKeeper,
-		keepers.Ics20WasmHooks,
+		recoverylock.IBCHooks{WasmHooks: keepers.Ics20WasmHooks, L: lock},
 	)
 
 	keepers.RatelimitKeeper = ratelimitkeeper.NewKeeper(appCodec, keepers.AccountKeeper.AddressCodec(),
@@ -390,7 +403,7 @@ func NewTerraAppKeepers(
 		keepers.IBCKeeper.ClientKeeper, keepers.BankKeeper, govModuleAddress)
 	keepers.TransferKeeper = ibctransferkeeper.NewKeeper(appCodec, keepers.AccountKeeper.AddressCodec(),
 		runtime.NewKVStoreService(keys[ibctransfertypes.StoreKey]), keepers.IBCKeeper.ChannelKeeper,
-		baseApp.MsgServiceRouter(), keepers.AccountKeeper, keepers.BankKeeper, govModuleAddress)
+		internalRouter, keepers.AccountKeeper, keepers.BankKeeper, govModuleAddress)
 	keepers.PacketForwardKeeper = packetforwardkeeper.NewKeeper(appCodec, keepers.AccountKeeper.AddressCodec(),
 		runtime.NewKVStoreService(keys[packetforwardtypes.StoreKey]), keepers.TransferKeeper,
 		keepers.IBCKeeper.ChannelKeeper, keepers.BankKeeper, govModuleAddress)
@@ -405,7 +418,7 @@ func NewTerraAppKeepers(
 		appCodec,
 		runtime.NewKVStoreService(keys[icacontrollertypes.StoreKey]),
 		keepers.IBCKeeper.ChannelKeeper,
-		baseApp.MsgServiceRouter(),
+		internalRouter,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 	keepers.ICAHostKeeper = icahostkeeper.NewKeeper(
@@ -413,7 +426,7 @@ func NewTerraAppKeepers(
 		runtime.NewKVStoreService(keys[icahosttypes.StoreKey]),
 		keepers.IBCKeeper.ChannelKeeper,
 		keepers.AccountKeeper,
-		baseApp.MsgServiceRouter(),
+		internalRouter,
 		baseApp.GRPCQueryRouter(),
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
@@ -453,6 +466,9 @@ func NewTerraAppKeepers(
 		"cosmwasm_1_5",
 		"token_factory",
 	}
+	wasmOpts = append(wasmOpts, wasmkeeper.WithMessageHandlerDecorator(func(next wasmkeeper.Messenger) wasmkeeper.Messenger {
+		return recoverylock.WasmMessenger{Next: next, Lock: lock}
+	}))
 	keepers.WasmKeeper = customwasmkeeper.NewKeeper(
 		appCodec,
 		runtime.NewKVStoreService(keys[wasmtypes.StoreKey]),
@@ -464,7 +480,7 @@ func NewTerraAppKeepers(
 		keepers.IBCKeeper.ChannelKeeper,
 		keepers.IBCKeeper.ChannelKeeperV2,
 		keepers.TransferKeeper,
-		baseApp.MsgServiceRouter(),
+		internalRouter,
 		baseApp.GRPCQueryRouter(),
 		wasmDir,
 		wasmConfig,
@@ -474,6 +490,8 @@ func NewTerraAppKeepers(
 		wasmOpts...,
 	)
 
+	lockWasm.Keeper = keepers.WasmKeeper.Keeper
+	lock.SetContractQuerier(keepers.WasmKeeper.Keeper)
 	keepers.Ics20WasmHooks.ContractKeeper = keepers.WasmKeeper.Keeper
 	// Setup the contract keepers.WasmKeeper before the
 	// hook for the BankKeeper othrwise the WasmKeeper
@@ -504,7 +522,7 @@ func NewTerraAppKeepers(
 		keepers.AccountKeeper,
 		keepers.BankKeeper,
 		keepers.DistrKeeper,
-		baseApp.MsgServiceRouter(),
+		internalRouter,
 		govtypes.Config{
 			MaxMetadataLen: 5100, // define the length of the governance proposal's title and description
 		},
@@ -526,6 +544,7 @@ func NewTerraAppKeepers(
 		authtypes.FeeCollectorName,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
+	lock.SetFeeShareReader(keepers.FeeShareKeeper)
 
 	// Set legacy router for backwards compatibility with gov v1beta1
 	govKeeper.SetLegacyRouter(govRouter)
