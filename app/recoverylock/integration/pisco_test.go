@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"cosmossdk.io/log"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	tmtypes "github.com/cometbft/cometbft/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
@@ -74,7 +76,13 @@ func TestPiscoAppConstruction(t *testing.T) {
 	start := time.Unix(expiry-60, 0).UTC()
 	_, err = chain.InitChain(&abci.RequestInitChain{ChainId: chainID, Time: start, AppStateBytes: genesis})
 	require.NoError(t, err)
-	for h := int64(1); h <= 3; h++ {
+	plan := upgradetypes.Plan{Name: "v2.22.2-rc", Height: 3}
+	for h := int64(1); h <= plan.Height; h++ {
+		if h == plan.Height {
+			// Simulate switching to the release candidate at the upgrade block.
+			ctx := chain.NewUncachedContext(false, tmproto.Header{ChainID: chainID, Height: h - 1})
+			require.NoError(t, chain.Keepers.UpgradeKeeper.ScheduleUpgrade(ctx, plan))
+		}
 		result, err := chain.FinalizeBlock(&abci.RequestFinalizeBlock{
 			Height: h, Time: start.Add(time.Duration(h) * time.Second), NextValidatorsHash: []byte{1},
 		})
@@ -84,6 +92,10 @@ func TestPiscoAppConstruction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, h, chain.LastBlockHeight())
 	}
+	ctx := chain.NewUncachedContext(false, tmproto.Header{ChainID: chainID, Height: chain.LastBlockHeight()})
+	done, err := chain.Keepers.UpgradeKeeper.GetDoneHeight(ctx, plan.Name)
+	require.NoError(t, err)
+	require.Equal(t, plan.Height, done)
 	t.Logf("pisco-1 InitChain and three blocks completed with activation height %d", height)
 }
 

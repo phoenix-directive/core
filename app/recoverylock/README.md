@@ -40,4 +40,4 @@ The signer blacklist applies to listed accounts, including transactions with con
 
 A Phoenix-1 node validates the embedded manifest during app construction. It refuses to start if either timing value is `SET_BEFORE_TAG`, `test_values` is true, or any manifest field is invalid. The manifest is unused on other chain IDs.
 
-On `pisco-1`, the same lock rules use `params-pisco-1.json` and `listed-pisco-1.txt`, with timing set before tagging and an empty contract exit catalog.
+On `pisco-1`, the same lock rules use `params-pisco-1.json` and `listed-pisco-1.txt` with an empty contract exit catalog. Set the Unix expiry before tagging. Use the Pisco-only upgrade plan name `v2.22.2-rc` and schedule the upgrade at the manifest's `activation_height`. The handler runs module migrations. The embedded manifest controls when the lock applies.
