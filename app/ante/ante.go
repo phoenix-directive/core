@@ -4,6 +4,7 @@ import (
 	ibcante "github.com/cosmos/ibc-go/v8/modules/core/ante"
 	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
 	"github.com/terra-money/core/v2/app/ante/blacklist"
+	"github.com/terra-money/core/v2/app/recoverylock"
 	feesharekeeper "github.com/terra-money/core/v2/x/feeshare/keeper"
 
 	corestoretypes "cosmossdk.io/core/store"
@@ -24,6 +25,7 @@ type HandlerOptions struct {
 	ante.HandlerOptions
 
 	IBCkeeper             *ibckeeper.Keeper
+	RecoveryLock          *recoverylock.Lock
 	FeeShareKeeper        feesharekeeper.Keeper
 	BankKeeper            bankKeeper.Keeper
 	TXCounterStoreService corestoretypes.KVStoreService
@@ -61,6 +63,7 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		wasmkeeper.NewLimitSimulationGasDecorator(options.NodeConfig.SimulationGasLimit),
 		wasmkeeper.NewCountTXDecorator(options.TXCounterStoreService),
 		wasmkeeper.NewTxContractsDecorator(),
+		recoverylock.Decorator{L: options.RecoveryLock},
 		blacklist.NewBlacklistDecorator(options.Codec),
 		ante.NewExtensionOptionsDecorator(options.ExtensionOptionChecker),
 		ante.NewValidateBasicDecorator(),
@@ -73,6 +76,7 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		ante.NewValidateSigCountDecorator(options.AccountKeeper),
 		ante.NewSigGasConsumeDecorator(options.AccountKeeper, sigGasConsumer),
 		ante.NewSigVerificationDecorator(options.AccountKeeper, options.SignModeHandler),
+		recoverylock.ContractDecorator{L: options.RecoveryLock},
 		ante.NewIncrementSequenceDecorator(options.AccountKeeper),
 		ibcante.NewRedundantRelayDecorator(options.IBCkeeper),
 	}
