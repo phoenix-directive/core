@@ -12,9 +12,9 @@ A listed account may execute a contract only when the contract's current code ch
 | --- | --- | --- |
 | `cw20` | 4, 12, 25, 27, 69, 73, 88, 148, 163, 241, 319, 353, 370, 376, 464, 488, 706, 726, 859, 1220, 1317 | `transfer` to the recovery address; `decrease_allowance` without `expires` |
 | `cw721` | 128, 133, 268, 1016, 1589, 1834, 2564, 2629, 2981, 3815 | `transfer_nft` to the recovery address; `revoke`; `revoke_all` |
-| `ve3-asset-staking` (Eris ve3) | 4092 | `unstake` of a CW20 asset, `claim_rewards`; pays the account |
-| `ve3-asset-gauge` (Eris ve3) | 4091 | `claim_rebase`; pays the account |
-| `ve3-voting-escrow` (Eris ve3, CW721 locks) | 4095 | `transfer_nft` of a lock to the recovery address; `withdraw` of an expired lock pays the account; `revoke`; `revoke_all` |
+| `ve3-asset-staking` (Eris ve3) | 4038, 4092 | `unstake` of a CW20 asset, `claim_rewards`; pays the account |
+| `ve3-asset-gauge` (Eris ve3) | 3436, 4091 | `claim_rebase` pays the account. Use `{"claim_rebase":{}}` on code 3436. |
+| `ve3-voting-escrow` (Eris ve3, CW721 locks) | 3694, 4095 | `transfer_nft` of a lock to the recovery address; `withdraw` of an expired lock pays the account; `revoke`; `revoke_all` |
 | `eris-voting-escrow` (ampROAR) | 2686 | `withdraw` of an expired lock; pays the account |
 | `astroport-generator` | 1715 | `withdraw` of staked LP tokens with their rewards, `claim_rewards`; pays the account |
 | `astroport-incentives` | 4054 | `withdraw` of staked LP tokens with their rewards, `claim_rewards`; pays the account |
