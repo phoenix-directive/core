@@ -4,8 +4,7 @@ package types
 import "cosmossdk.io/collections"
 
 const (
-	// ModuleName is the store and module name. The delegator module account
-	// carries the same name, so the prototype's delegations stay where they are.
+	// ModuleName names the module, its store and its delegator account.
 	ModuleName = "liquidstaking"
 	StoreKey   = ModuleName
 

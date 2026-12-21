@@ -12,6 +12,7 @@ import (
 	tokenfactorybindings "github.com/terra-money/core/v2/x/tokenfactory/bindings"
 	tokenfactorykeeper "github.com/terra-money/core/v2/x/tokenfactory/keeper"
 
+	"github.com/cosmos/cosmos-sdk/codec"
 	bankkeeper "github.com/cosmos/cosmos-sdk/x/bank/keeper"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -35,13 +36,17 @@ func RegisterCustomPlugins(
 	bank *bankkeeper.BaseKeeper,
 	tokenFactory *tokenfactorykeeper.Keeper,
 	allianceKeeper *alliancekeeper.Keeper,
+	queryRouter wasmkeeper.GRPCQueryRouter,
+	cdc codec.Codec,
 ) []wasmkeeper.Option {
 	tfQuerier := tokenfactorybindings.CustomQuerier(tokenfactorybindings.NewQueryPlugin(bank, tokenFactory))
 	allianceQuerier := alliancebindings.CustomQuerier(alliancebindings.NewAllianceQueryPlugin(allianceKeeper))
 	queriers := CustomQueriers(tfQuerier, allianceQuerier)
 
 	queryPluginOpt := wasmkeeper.WithQueryPlugins(&wasmkeeper.QueryPlugins{
-		Custom: queriers,
+		Custom:   queriers,
+		Stargate: wasmkeeper.AcceptListStargateQuerier(AcceptedQueries(), queryRouter, cdc),
+		Grpc:     wasmkeeper.AcceptListGrpcQuerier(AcceptedQueries(), queryRouter, cdc),
 	})
 	messengerDecoratorOpt := wasmkeeper.WithMessageHandlerDecorator(
 		tokenfactorybindings.CustomMessageDecorator(bank, tokenFactory),

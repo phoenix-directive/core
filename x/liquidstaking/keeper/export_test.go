@@ -7,11 +7,6 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-// SetRaw writes one key of the module store, as the prototype did.
-func (k *Keeper) SetRaw(ctx sdk.Context, key, value []byte) error {
-	return k.store.OpenKVStore(ctx).Set(key, value)
-}
-
 // MovementPage and AllocatePage run one page in the caller's context, so a
 // test can meter it.
 func (k *Keeper) MovementPage(ctx sdk.Context) error {

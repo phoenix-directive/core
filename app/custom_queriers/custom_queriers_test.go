@@ -105,6 +105,6 @@ func TestWithTfAndAllianceButRandomCall(t *testing.T) {
 }
 
 func TestRegisterCustomPlugins(t *testing.T) {
-	options := RegisterCustomPlugins(nil, nil, nil)
+	options := RegisterCustomPlugins(nil, nil, nil, nil, nil)
 	require.Len(t, options, 2)
 }

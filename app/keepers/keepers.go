@@ -464,6 +464,13 @@ func NewTerraAppKeepers(
 		"cosmwasm_1_3",
 		"cosmwasm_1_4",
 		"cosmwasm_1_5",
+		// CosmWasm 2.x: CosmosMsg::Any (the 1.x stargate message under its new
+		// name), QueryRequest::Grpc (limited to custom_queriers.AcceptedQueries)
+		// and the 2.1/2.2 IBC additions. The IBC callbacks middleware is not
+		// wired, so ibc_source_callback / ibc_destination_callback never run.
+		"cosmwasm_2_0",
+		"cosmwasm_2_1",
+		"cosmwasm_2_2",
 		"token_factory",
 	}
 	wasmOpts = append(wasmOpts, wasmkeeper.WithMessageHandlerDecorator(func(next wasmkeeper.Messenger) wasmkeeper.Messenger {

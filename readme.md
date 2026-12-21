@@ -45,16 +45,9 @@ The Alliance fixture covers the redelegation records that the same upgrade moves
 scripts/rehearsal/check-alliance-upgrade ../pledge-baseline/build/terrad build/terrad
 ```
 
-A chain that already ran the `v2.23` upgrade with the deposit-only xLUNA prototype takes the `v2.23.1` upgrade instead. It adds no store. Its migration imports the prototype's pool: the delegations become the module's positions, the receipts keep their holders, and the fixed roster is scheduled as policy revision 1 for the first boundary. The delegator account gains the permission to burn, which no exit can close without. Any LUNA sitting in the delegator account moves to the rewards account, and rewards that accrued under the prototype enter the price at the first settlement, which the first deposit runs before it prices. The import also mints `min_locked_shares` (1,000 base units) into module custody so that supply cannot return to zero; existing holders give up that much value between them. If governance had switched the prototype's deposits off, they stay off under the module's own switch, `deposits_disabled`, until governance turns them on with `MsgSetParams`. If the imported state fails the invariants, the module is paused. The same upgrade moves the pending Alliance redelegation records that the prototype, which carried Alliance v0.5.1, left under retired key prefixes into source-aware keys. Their slash exposure and transitive redelegation locks survive the upgrade; the delegations themselves are untouched.
+Chains already running `v2.23` use the `v2.23.2` upgrade to switch binaries at the same height. The new binary lets contracts [read the xLUNA pool](#read-the-rate-from-a-contract) and accepts code built for CosmWasm 2.0, 2.1 and 2.2. A chain moving from `v2.22.1` directly to this binary uses the `v2.23` upgrade alone.
 
-The fixture below stakes through a prototype build, votes the upgrade and then takes a deposit, closes an exit and pays it on the imported pool. Build the prototype from the commit before the module replaced it:
-
-```sh
-git worktree add --detach ../pledge-prototype 9fdd546
-(cd ../pledge-prototype && scripts/prepare-deps && make network-daemon)
-make network-daemon
-scripts/rehearsal/check-prototype-upgrade ../pledge-prototype/build/terrad build/terrad
-```
+The `v2.23.2` handler runs no migrations. Before scheduling it, check that every module registered by the binary has a matching on-chain version entry, including `07-tendermint` at version 0. A missing or mismatched entry stops the upgrade. The SDK can retain entries for retired modules, which the handler preserves.
 
 ## Exercise xLUNA
 
@@ -70,6 +63,14 @@ pledged q liquidstaking targets --node "$RPC"   # each validator's delegation ag
 pledged q liquidstaking movement --node "$RPC"  # the redelegation plan, this epoch's flows, departed stake and the reserve
 pledged q liquidstaking arrivals "$VALOPER" --node "$RPC"  # stake the module added to one validator, by height
 ```
+
+### Read the rate from a contract
+
+Send an empty `QueryPoolRequest` to `/phoenix.liquidstaking.v1.Query/Pool`, the only path allowed through the Stargate and gRPC query plugins. Both return `backing` and `supply` in base units. The rate is `backing / supply` when supply is positive and zero when the pool is empty. Backing sums each delegation's value rounded down and excludes pending rewards. Deposits settle rewards before pricing, so the next deposit can use a different rate.
+
+`QueryRequest::Stargate` returns Protobuf JSON with a decimal string such as `"1.100000000000000000"`. `QueryRequest::Grpc` (CosmWasm 2.0) returns binary Protobuf with the same rate scaled by 10^18 and encoded as the string `"1100000000000000000"`. If the open redemption batch cannot be read, both queries fail.
+
+### Validator eligibility and deposits
 
 A weight alone does not make a validator eligible. At each epoch cutoff, and again before every delegation, the module ranks all validators by outside stake: a validator's tokens less the module's own delegation to it, ordered as native staking orders consensus power. A validator receives a target only while it is bonded and unjailed, within the commission ceiling, and ranked inside the active-set size. One that has no target yet must rank `entry_margin` places further in. `q liquidstaking targets` shows each validator's outside stake and rank, the reason it receives nothing, and whether the module's own stake is what keeps it bonded.
 

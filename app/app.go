@@ -324,7 +324,9 @@ func (app *TerraApp) GetWasmOpts(appOpts servertypes.AppOptions) []wasmkeeper.Op
 	wasmOpts = append(wasmOpts, custom_queriers.RegisterCustomPlugins(
 		&app.Keepers.BankKeeper.BaseKeeper,
 		&app.Keepers.TokenFactoryKeeper,
-		&app.Keepers.AllianceKeeper)...,
+		&app.Keepers.AllianceKeeper,
+		app.GRPCQueryRouter(),
+		app.appCodec)...,
 	)
 
 	return wasmOpts

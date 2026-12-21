@@ -35,8 +35,10 @@ jobs:
           make simulate
       - name: Test optimistic execution and IAVL pruning
         run: go test -mod=readonly -run '^(TestOptimisticExecution|TestIAVLPruningGap|TestIAVLPruningReference)$' ./app
-      - name: Test v2.23 upgrade migrations
-        run: go test -mod=readonly ./app/upgrades/v2.23
+      - name: Test v2.23 migrations and v2.23.2 upgrade
+        run: go test -mod=readonly ./app/upgrades/v2.23 ./app/upgrades/v2.23.2
+      - name: Test Wasm queries and liquid staking
+        run: go test -mod=readonly ./app/custom_queriers ./x/liquidstaking/keeper
       - name: Test recovery lock
         run: |
           go test -mod=readonly ./app/recoverylock/... ./app/ante/...

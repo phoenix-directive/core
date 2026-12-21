@@ -20,7 +20,9 @@ import (
 	"github.com/terra-money/core/v2/x/liquidstaking/types"
 )
 
-// ConsensusVersion 1 was the deposit-only prototype in pledge.liquidstaking.v1.
+// ConsensusVersion 1 was a deposit-only prototype that no network ran. A chain
+// installs the module at version 2 from its default genesis, and there is no
+// migration from version 1.
 const ConsensusVersion = 2
 
 var (
@@ -79,11 +81,6 @@ func (AppModule) ConsensusVersion() uint64 { return ConsensusVersion }
 func (m AppModule) RegisterServices(c module.Configurator) {
 	types.RegisterMsgServer(c.MsgServer(), keeper.NewMsgServerImpl(m.keeper))
 	types.RegisterQueryServer(c.QueryServer(), keeper.NewQueryServerImpl(m.keeper))
-	// A chain that ran the prototype holds its roster under version 1 and
-	// its pool in x/staking and x/bank. The migration imports both.
-	if err := c.RegisterMigration(types.ModuleName, 1, m.keeper.MigratePrototype); err != nil {
-		panic(err)
-	}
 }
 
 func (m AppModule) InitGenesis(ctx sdk.Context, c codec.JSONCodec, raw json.RawMessage) {

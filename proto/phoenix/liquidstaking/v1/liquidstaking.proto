@@ -133,14 +133,6 @@ message IssuanceParams {
   repeated ValidatorWeight targets = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
 }
 
-// PrototypeParams is the whole state of the deposit-only prototype
-// (pledge.liquidstaking.v1, consensus version 1): its issuance switch and its
-// fixed roster. It is read once, by the migration that imports that state.
-message PrototypeParams {
-  bool enabled = 1;
-  repeated ValidatorWeight targets = 2 [(gogoproto.nullable) = false];
-}
-
 // PolicyRevision is a versioned weight table that takes effect at the
 // boundary that opens first_epoch. It is never retroactive.
 message PolicyRevision {
