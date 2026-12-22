@@ -233,6 +233,7 @@ const (
 	Upgrade2_21   = "v2.21"
 	Upgrade2_22   = "v2.22"
 	Upgrade2_22_1 = "v2.22.1"
+	Upgrade2_22_2 = "v2.22.2"
 
 	// Pisco recovery lock release candidate.
 	Upgrade2_22_2_rc = "v2.22.2-rc"

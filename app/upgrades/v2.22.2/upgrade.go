@@ -1,4 +1,4 @@
-package v2_22_2_rc
+package v2_22_2
 
 import (
 	"context"

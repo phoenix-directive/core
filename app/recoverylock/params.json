@@ -5,8 +5,8 @@
     "terra1mhwea2pnk7td6pt44fwl2r8vx4nhm2dc84acem",
     "terra1m0rl5rjq8djmzm9heqzhwlxd8l7aj4v32yvc0p"
   ],
-  "activation_height": "SET_BEFORE_TAG",
-  "expiry_time": "SET_BEFORE_TAG",
+  "activation_height": 24418500,
+  "expiry_time": 1814275800,
   "list_sha256": "32e144cced342c9e57087914c02f303ad56174ea6d1028925bfe620dcbbc85f2",
   "list_count": 2659,
   "exit_codes": [
