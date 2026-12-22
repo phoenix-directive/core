@@ -5,8 +5,8 @@
     "terra1mhwea2pnk7td6pt44fwl2r8vx4nhm2dc84acem",
     "terra1m0rl5rjq8djmzm9heqzhwlxd8l7aj4v32yvc0p"
   ],
-  "activation_height": "SET_BEFORE_TAG",
-  "expiry_time": "SET_BEFORE_TAG",
+  "activation_height": 24418500,
+  "expiry_time": 1814275800,
   "list_sha256": "32e144cced342c9e57087914c02f303ad56174ea6d1028925bfe620dcbbc85f2",
   "list_count": 2659,
   "exit_codes": [
@@ -25,6 +25,8 @@
     {"checksum": "2cd72f11eeefd39d84a8fd09d165e5aac0a805de361d6aff1830f1b5352f7bcb", "kind": "cw20"},
     {"checksum": "31627da14476b4a1ae291a0281f62d0e01d55eb6ac1f0b9dd744dc78b9626036", "kind": "white-whale-lair"},
     {"checksum": "382d49bff684e18bdacc46783fedc9315e323e7fd9b30791fb961c485fd40cd0", "kind": "enterprise-token-staking"},
+    {"checksum": "35fb6b70d887e3b6081758a10bf98f9bfd7f93bfea42adbdfa0b41ea59d8d4bb", "kind": "ve3-voting-escrow"},
+    {"checksum": "3c7ccde810e6670e8453305b5db06cdc5939406f5fdeb5e748a9dd170a74cc7e", "kind": "ve3-asset-gauge"},
     {"checksum": "4710636393ee3732a541cf87ebfeb58aa7391469e72b3b5ee96e4d8b5d51e45b", "kind": "enterprise-token-staking"},
     {"checksum": "4b05ab17cdd523c688f49922a4157f3438d2feff5e42643f1e219b812ad51835", "kind": "capa-overseer"},
     {"checksum": "4d2cd21bec825c0d2e106cf3fb4a8671778b5bd592611e87cb9bf51f83256057", "kind": "enterprise-funds-distributor"},
@@ -34,6 +36,7 @@
     {"checksum": "7b57fe7a4ef418a7be7d3bb7bfbba3d9a258dff25bce62fe4e4df558be33aa14", "kind": "cw20"},
     {"checksum": "7d6db4e68b83c26a73d299c3be480d80e24ec02fe032ffe537cf311ad16f5b3c", "kind": "cw20"},
     {"checksum": "7ee93043e8877d7982a8a33ea382cda03dc1db6b4f064a22dabfe643c028cf8e", "kind": "cw20"},
+    {"checksum": "814ad478aa883d23ba5effc9591ad683d31db329a645972001c0d426eeb31ee2", "kind": "ve3-asset-staking"},
     {"checksum": "976464b21b2fcc9e3ce54c3254fffb15213e5836b8616f6a6cf7ffbf0fc05b33", "kind": "cw721"},
     {"checksum": "9c6bb4da6c39f888080c43fbd102bf0728a4604e3c01db6169539e897dc27e1e", "kind": "cw721"},
     {"checksum": "a06f7fbc4016f323f915395a893a42b822ad8d1c2f81a43cb906a4b287195bb0", "kind": "cw721"},

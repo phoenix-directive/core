@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vote a software upgrade on a v2.22.1 node and query the upgraded fixture."""
+"""Vote a software upgrade on a v2.22.2 node and query the upgraded fixture."""
 
 import argparse
 import hashlib
@@ -137,8 +137,8 @@ def broadcast(binary, wait, module, *argv, expected_error=None):
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp) / "fixture"
     baseline_version = cli(old, "version")
-    if baseline_version != "v2.22.1" and not baseline_version.startswith("v2.22.1-"):
-        raise ValueError(f"expected v2.22.1 baseline, got {baseline_version!r}")
+    if baseline_version != "v2.22.2" and not baseline_version.startswith("v2.22.2-"):
+        raise ValueError(f"expected v2.22.2 baseline, got {baseline_version!r}")
     versions = {}
     for line in subprocess.check_output(["go", "version", "-m", new], text=True).splitlines():
         fields = line.split()
@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
     doc["app_state"]["feeibc"]["fee_enabled_channels"] = [
         {"port_id": "icahost", "channel_id": "channel-7"}
     ]
-    # On v2.22.1 the packet-forward genesis map writes each value directly
+    # On v2.22.2 the packet-forward genesis map writes each value directly
     # to the store. Field 1 set to "0" recreates the obsolete v7 zero-fee
     # Params bytes (0a 01 30) at key 00 on chains that upgraded through v7.
     doc["app_state"]["packetfowardmiddleware"]["in_flight_packets"]["\x00"] = {

@@ -31,13 +31,18 @@ func TestUpgradeChangesNoModuleVersion(t *testing.T) {
 // Exercise the registered plan with the version entries that the SDK
 // persisted, including the version-zero light client.
 func TestScheduledUpgrade(t *testing.T) {
+	for _, name := range []string{"v2.23.2", "v2.23.3"} {
+		t.Run(name, func(t *testing.T) { checkScheduledUpgrade(t, name) })
+	}
+}
+func checkScheduledUpgrade(t *testing.T, name string) {
 	app := testutil.Setup(t)
 	ctx := app.NewContext(false)
 	k := app.UpgradeKeeper
 	versions, err := k.GetModuleVersionMap(ctx)
 	require.NoError(t, err)
 
-	plan := upgradetypes.Plan{Name: "v2.23.2", Height: 2}
+	plan := upgradetypes.Plan{Name: name, Height: 2}
 	require.NoError(t, k.ScheduleUpgrade(ctx, plan))
 	header := ctx.HeaderInfo()
 	header.Height = plan.Height

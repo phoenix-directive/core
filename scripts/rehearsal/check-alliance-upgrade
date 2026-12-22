@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Carry pending Alliance redelegations through the v2.23 upgrade.
 
-A v2.22.1 chain creates an Alliance and a redelegation, and is exported. A
-second v2.22.1 chain starts from that export, the way Pledge-1 starts from an
+A v2.22.2 chain creates an Alliance and a redelegation, and is exported. A
+second v2.22.2 chain starts from that export, the way Pledge-1 starts from an
 export of Phoenix-1, and makes one more redelegation of its own. It then votes
 the upgrade. The candidate has to migrate both records, keep the redelegation
 lock, and complete them when they mature.
@@ -127,8 +127,8 @@ def pending():
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp) / "fixture"
     baseline_version = cli(old, "version")
-    if baseline_version != "v2.22.1" and not baseline_version.startswith("v2.22.1-"):
-        raise ValueError(f"expected v2.22.1 baseline, got {baseline_version!r}")
+    if baseline_version != "v2.22.2" and not baseline_version.startswith("v2.22.2-"):
+        raise ValueError(f"expected v2.22.2 baseline, got {baseline_version!r}")
 
     # The second validator only has to exist as a redelegation destination. It
     # never signs, so the signing window is made too long for it to be jailed.

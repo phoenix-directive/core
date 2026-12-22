@@ -337,6 +337,64 @@ func TestContractExitRule(t *testing.T) {
 	})
 }
 
+func TestPhoenixTLAExits(t *testing.T) {
+	cfg := productionFixture(t)
+	sender := mustString(t, cfg.Listed()[0])
+	recovery := mustString(t, cfg.Recovery())
+	staking := bytes.Repeat([]byte{1}, 32)
+	gauge := bytes.Repeat([]byte{2}, 32)
+	escrow := bytes.Repeat([]byte{4}, 32)
+	escrowHash, err := hex.DecodeString("35fb6b70d887e3b6081758a10bf98f9bfd7f93bfea42adbdfa0b41ea59d8d4bb")
+	require.NoError(t, err)
+	stakingHash, err := hex.DecodeString("814ad478aa883d23ba5effc9591ad683d31db329a645972001c0d426eeb31ee2")
+	require.NoError(t, err)
+	gaugeHash, err := hex.DecodeString("3c7ccde810e6670e8453305b5db06cdc5939406f5fdeb5e748a9dd170a74cc7e")
+	require.NoError(t, err)
+	wasm := fakeWasm{
+		contracts: map[string]uint64{string(staking): 4038, string(gauge): 3436, string(escrow): 3694},
+		codes:     map[uint64][]byte{4038: stakingHash, 3436: gaugeHash, 3694: escrowHash},
+	}
+	ctx := sdk.Context{}.WithChainID(ChainID).WithContext(context.Background()).WithBlockHeight(25000000)
+	token := mustString(t, bytes.Repeat([]byte{3}, 32))
+	asset := fmt.Sprintf(`{"amount":"1","info":{"cw20":%q}}`, token)
+	for _, tc := range []struct {
+		name     string
+		contract []byte
+		body     string
+		refusal  string
+	}{
+		{"unstake", staking, fmt.Sprintf(`{"unstake":{"asset":%s}}`, asset), ""},
+		{"unstake null", staking, fmt.Sprintf(`{"unstake":{"asset":%s,"recipient":null}}`, asset), ""},
+		{"unstake self", staking, fmt.Sprintf(`{"unstake":{"asset":%s,"recipient":%q}}`, asset, sender), ""},
+		{"unstake other", staking, fmt.Sprintf(`{"unstake":{"asset":%s,"recipient":%q}}`, asset, recovery), "may only be the wallet"},
+		{"rewards", staking, `{"claim_rewards":{}}`, ""},
+		{"rewards other", staking, fmt.Sprintf(`{"claim_rewards":{"recipient":%q}}`, recovery), "is not allowed"},
+		{"rebase", gauge, `{"claim_rebase":{}}`, ""},
+		{"rebase other", gauge, fmt.Sprintf(`{"claim_rebase":{"recipient":%q}}`, recovery), "may only be the wallet"},
+		{"withdraw", escrow, `{"withdraw":{"token_id":"1"}}`, ""},
+		{"withdraw recipient", escrow, fmt.Sprintf(`{"withdraw":{"token_id":"1","recipient":%q}}`, recovery), "is not allowed"},
+		{"transfer to recovery", escrow, fmt.Sprintf(`{"transfer_nft":{"token_id":"1","recipient":%q}}`, recovery), ""},
+		{"transfer to signer", escrow, fmt.Sprintf(`{"transfer_nft":{"token_id":"1","recipient":%q}}`, sender), "must be the recovery address"},
+		{"revoke", escrow, fmt.Sprintf(`{"revoke":{"token_id":"1","spender":%q}}`, recovery), ""},
+		{"revoke all", escrow, fmt.Sprintf(`{"revoke_all":{"operator":%q}}`, recovery), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inner := &innerWasm{}
+			server := WasmMsgServer{MsgServer: inner, L: New(ChainID, cfg, nil, ac, nil, wasm, nil)}
+			msg := &wasmtypes.MsgExecuteContract{Sender: sender, Contract: mustString(t, tc.contract), Msg: []byte(tc.body)}
+			_, err := server.ExecuteContract(ctx, msg)
+			if tc.refusal != "" {
+				require.ErrorIs(t, err, ErrLocked)
+				require.ErrorContains(t, err, tc.refusal)
+				require.Zero(t, inner.executes)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, inner.executes)
+		})
+	}
+}
+
 // TestProductionExitCatalog checks that the embedded manifest registers
 // exactly the verified code checksums of the catalog with their kinds (code
 // ids on phoenix-1 in the comments).
@@ -358,6 +416,8 @@ func TestProductionExitCatalog(t *testing.T) {
 		"2cd72f11eeefd39d84a8fd09d165e5aac0a805de361d6aff1830f1b5352f7bcb": "cw20",                         // code 488
 		"31627da14476b4a1ae291a0281f62d0e01d55eb6ac1f0b9dd744dc78b9626036": "white-whale-lair",             // code 2827
 		"382d49bff684e18bdacc46783fedc9315e323e7fd9b30791fb961c485fd40cd0": "enterprise-token-staking",     // code 3092
+		"35fb6b70d887e3b6081758a10bf98f9bfd7f93bfea42adbdfa0b41ea59d8d4bb": "ve3-voting-escrow",            // code 3694
+		"3c7ccde810e6670e8453305b5db06cdc5939406f5fdeb5e748a9dd170a74cc7e": "ve3-asset-gauge",              // code 3436
 		"4710636393ee3732a541cf87ebfeb58aa7391469e72b3b5ee96e4d8b5d51e45b": "enterprise-token-staking",     // code 2693
 		"4b05ab17cdd523c688f49922a4157f3438d2feff5e42643f1e219b812ad51835": "capa-overseer",                // code 1431
 		"4d2cd21bec825c0d2e106cf3fb4a8671778b5bd592611e87cb9bf51f83256057": "enterprise-funds-distributor", // code 3091
@@ -367,6 +427,7 @@ func TestProductionExitCatalog(t *testing.T) {
 		"7b57fe7a4ef418a7be7d3bb7bfbba3d9a258dff25bce62fe4e4df558be33aa14": "cw20",                         // code 69
 		"7d6db4e68b83c26a73d299c3be480d80e24ec02fe032ffe537cf311ad16f5b3c": "cw20",                         // code 241
 		"7ee93043e8877d7982a8a33ea382cda03dc1db6b4f064a22dabfe643c028cf8e": "cw20",                         // code 370
+		"814ad478aa883d23ba5effc9591ad683d31db329a645972001c0d426eeb31ee2": "ve3-asset-staking",            // code 4038
 		"976464b21b2fcc9e3ce54c3254fffb15213e5836b8616f6a6cf7ffbf0fc05b33": "cw721",                        // code 128
 		"9c6bb4da6c39f888080c43fbd102bf0728a4604e3c01db6169539e897dc27e1e": "cw721",                        // code 2981
 		"a06f7fbc4016f323f915395a893a42b822ad8d1c2f81a43cb906a4b287195bb0": "cw721",                        // code 1834

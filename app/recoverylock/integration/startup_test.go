@@ -36,25 +36,11 @@ func checkAppConstruction(t *testing.T, chainID string) {
 	encoding := app.MakeEncodingConfig()
 	home := t.TempDir()
 
-	var chain *app.TerraApp
-	func() {
-		defer func() {
-			if failure := recover(); failure != nil {
-				err, ok := failure.(error)
-				require.True(t, ok, "expected a manifest error, got %v", failure)
-				require.NotEqual(t, "pledgeway-rehearsal-1", chainID)
-				require.ErrorContains(t, err, `recovery lock manifest for chain "`+chainID+`": `)
-				require.ErrorContains(t, err, "must be set before tagging")
-				t.Log("startup refused unset manifest timing")
-			}
-		}()
-		chain = app.NewTerraApp(log.NewNopLogger(), dbm.NewMemDB(), nil, true, nil,
-			home, 0, encoding, simutil.EmptyAppOptions{}, wasmtypes.DefaultNodeConfig(), baseapp.SetChainID(chainID))
-	}()
-	if chain == nil {
-		return
-	}
+	chain := app.NewTerraApp(log.NewNopLogger(), dbm.NewMemDB(), nil, true, nil,
+		home, 0, encoding, simutil.EmptyAppOptions{}, wasmtypes.DefaultNodeConfig(), baseapp.SetChainID(chainID))
 
+	require.True(t, chain.Keepers.UpgradeKeeper.HasHandler("v2.22.2"))
+	require.Equal(t, chainID == "pisco-1", chain.Keepers.UpgradeKeeper.HasHandler("v2.22.2-rc"))
 	lock := chain.Keepers.RecoveryLock
 	require.Equal(t, chainID, lock.ChainID)
 	start := time.Unix(1_800_000_000, 0).UTC()
@@ -69,7 +55,7 @@ func checkAppConstruction(t *testing.T, chainID string) {
 			require.Zero(t, cfg.ExitCodeCount())
 		} else {
 			require.Len(t, cfg.Listed(), 2659)
-			require.Equal(t, 49, cfg.ExitCodeCount())
+			require.Equal(t, 52, cfg.ExitCodeCount())
 		}
 		_, expiry := cfg.Window()
 		start = time.Unix(expiry-60, 0).UTC()

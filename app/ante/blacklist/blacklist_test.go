@@ -233,3 +233,17 @@ func TestBlacklistDecoratorTestChainAddress(t *testing.T) {
 		})
 	}
 }
+
+// Upstream v2.23 correction ae4a837 removes all three. The v2.22.2
+// recovery release had only removed the last one from the signer list.
+func TestMisclassifiedSignersRemainRemoved(t *testing.T) {
+	for _, address := range []string{
+		"terra14hwe4te0aeyg7wtatxc6xk2yd420e7zyu076pw",
+		"terra1xa3pmdxxudegk9wysvjundsknlaa6frgs864vz",
+		"terra1uaspcnh3r5etr3szfmgn6ecuum00dm3l7fstvz",
+	} {
+		if Blacklist[address] {
+			t.Errorf("misclassified signer %s was reintroduced", address)
+		}
+	}
+}
