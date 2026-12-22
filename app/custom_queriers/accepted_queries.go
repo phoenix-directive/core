@@ -11,6 +11,11 @@ import (
 // backing, supply and rate = backing / supply.
 const LiquidStakingPoolPath = "/phoenix.liquidstaking.v1.Query/Pool"
 
+const (
+	LiquidStakingSnapshotPath = "/phoenix.liquidstaking.v1.Query/WasmSnapshot"
+	LiquidStakingPreviewPath  = "/phoenix.liquidstaking.v1.Query/DepositPreview"
+)
+
 // AcceptedQueries lists the gRPC query paths contracts may call through
 // QueryRequest::Stargate (response as JSON) and QueryRequest::Grpc
 // (response as protobuf). wasmd rejects every other path.
@@ -21,6 +26,8 @@ const LiquidStakingPoolPath = "/phoenix.liquidstaking.v1.Query/Pool"
 // upgrade binary.
 func AcceptedQueries() wasmkeeper.AcceptedQueries {
 	return wasmkeeper.AcceptedQueries{
-		LiquidStakingPoolPath: func() proto.Message { return &liquidstakingtypes.QueryPoolResponse{} },
+		LiquidStakingSnapshotPath: func() proto.Message { return &liquidstakingtypes.QueryWasmSnapshotResponse{} },
+		LiquidStakingPreviewPath:  func() proto.Message { return &liquidstakingtypes.QueryDepositPreviewResponse{} },
+		LiquidStakingPoolPath:     func() proto.Message { return &liquidstakingtypes.QueryPoolResponse{} },
 	}
 }

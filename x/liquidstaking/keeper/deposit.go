@@ -87,7 +87,7 @@ func (k *Keeper) Deposit(
 		return zero, zero, types.ErrDepositsDisabled
 	}
 	cache, commit := ctx.CacheContext()
-	minted, locked, err = k.deposit(cache, signer, recipient, amount, minShares, deadline)
+	minted, locked, err = k.deposit(cache, signer, recipient, amount, minShares, deadline, nil)
 	if err != nil {
 		return zero, zero, err
 	}
@@ -111,7 +111,7 @@ func (k *Keeper) Deposit(
 }
 
 func (k *Keeper) deposit(
-	ctx sdk.Context, signer, recipient sdk.AccAddress, amount sdk.Coin, minShares math.Int, deadline int64,
+	ctx sdk.Context, signer, recipient sdk.AccAddress, amount sdk.Coin, minShares math.Int, deadline int64, quote *depositQuote,
 ) (minted, locked math.Int, err error) {
 	zero := math.ZeroInt()
 	fail := func(err error) (math.Int, math.Int, error) { return zero, zero, err }
@@ -228,6 +228,9 @@ func (k *Keeper) deposit(
 	minted = shares.Sub(locked)
 	if !minted.IsPositive() || minted.LT(minShares) {
 		return fail(types.ErrBelowMinShares.Wrapf("recipient would receive %s", minted))
+	}
+	if quote != nil {
+		*quote = depositQuote{requested: shares, before: before.exact, supply: supply, after: after}
 	}
 	if allowance := epochMintAllowance(params, epoch); epoch.Minted.Add(shares).GT(allowance) {
 		return fail(types.ErrMintLimit.Wrapf("%s of %s already minted this epoch", epoch.Minted, allowance))

@@ -68,9 +68,18 @@ pledged q liquidstaking arrivals "$VALOPER" --node "$RPC"  # stake the module ad
 
 ### Read the rate from a contract
 
-Send an empty `QueryPoolRequest` to `/phoenix.liquidstaking.v1.Query/Pool`, the only path allowed through the Stargate and gRPC query plugins. Both return `backing` and `supply` in base units. The rate is `backing / supply` when supply is positive and zero when the pool is empty. Backing sums each delegation's value rounded down and excludes pending rewards. Deposits settle rewards before pricing, so the next deposit can use a different rate.
+Send an empty `QueryPoolRequest` to `/phoenix.liquidstaking.v1.Query/Pool` through the Stargate or gRPC query plugin. Both return `backing` and `supply` in base units. The rate is `backing / supply` when supply is positive and zero when the pool is empty. Backing sums each delegation's value rounded down and excludes pending rewards. Deposits settle rewards before pricing, so the next deposit can use a different rate.
 
 `QueryRequest::Stargate` returns Protobuf JSON with a decimal string such as `"1.100000000000000000"`. `QueryRequest::Grpc` (CosmWasm 2.0) returns binary Protobuf with the same rate scaled by 10^18 and encoded as the string `"1100000000000000000"`. If the open redemption batch cannot be read, both queries fail.
+
+### Preview a deposit from a contract
+
+Both plugins also accept these [protobuf queries](proto/phoenix/liquidstaking/v1/query.proto).
+
+* `/phoenix.liquidstaking.v1.Query/WasmSnapshot` takes an empty request. It reports the pool, deposit controls, rewards held and epoch allowance at the current block. `b_safe` is the smaller of reported backing and the floor of the exact sum. An empty `pool_cap` means the pool share limit is 100%.
+* `/phoenix.liquidstaking.v1.Query/DepositPreview` takes the depositor address and a decimal amount in bond units. It returns the initial snapshot and simulates a funded deposit in a discarded cache. On success, `requested` counts all shares minted, including any locked at bootstrap. `b_hat` and `s_hat` give the resulting safe backing and supply. `rate_ceil_bps` rounds the exact post-compounding price up in basis points. The initial 1:1 price is 10000.
+
+A refusal returns `ok=false`, the liquid staking error code and empty post-deposit fields. Epoch refusal 8 includes the requested mint. A quote spends query gas and reserves no capacity. Set a minimum share count on the actual transaction.
 
 ### Validator eligibility and deposits
 

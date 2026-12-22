@@ -11,6 +11,13 @@ option go_package = "github.com/terra-money/core/v2/x/liquidstaking/types";
 
 // Query is the liquid staking query service.
 service Query {
+  // WasmSnapshot returns the pool's identity, backing, supply, deposit status
+  // and epoch capacity.
+  rpc WasmSnapshot(QueryWasmSnapshotRequest) returns (QueryWasmSnapshotResponse);
+  // DepositPreview runs a deposit in a discarded state cache with hypothetical
+  // funding, before enforcing any minimum share count.
+  rpc DepositPreview(QueryDepositPreviewRequest) returns (QueryDepositPreviewResponse);
+
   // Params returns the module parameters.
   rpc Params(QueryParamsRequest) returns (QueryParamsResponse) {
     option (google.api.http).get = "/phoenix/liquidstaking/v1/params";
@@ -296,4 +303,78 @@ message QueryMovementResponse {
     (gogoproto.customtype) = "cosmossdk.io/math.Int",
     (gogoproto.nullable) = false
   ];
+}
+
+message QueryWasmSnapshotRequest {}
+
+message QueryWasmSnapshotResponse {
+  string bond_denom = 1;
+  string receipt_denom = 2;
+  string delegator_address = 3;
+  // Int, bond denom. Backing as the public Pool query reports it.
+  string reported_backing = 4;
+  // Int, bond denom. min(reported_backing, floor(exact total backing)), with the
+  // floor taken from the exact sum before any decimal conversion.
+  string b_safe = 5;
+  // Int, receipt denom. Total supply, including locked shares.
+  string supply = 6;
+  // The automatic pause.
+  bool paused = 7;
+  // The governance parameter.
+  bool deposits_disabled = 8;
+  // Int, bond denom. Backing after the largest deposit that max_pool_share_bps
+  // admits now, counting that the deposit also raises total bonded stake.
+  // Current backing when it admits none. Empty when max_pool_share_bps is 10000.
+  // For display only: the preview decides whether a deposit fits.
+  string pool_cap = 9;
+  // Int, bond denom. Rewards waiting for validator headroom.
+  string rewards_held = 10;
+  EpochCapacity epoch = 11 [(gogoproto.nullable) = false];
+  // The height of the block being executed.
+  int64 height = 12;
+}
+
+message EpochCapacity {
+  uint64 epoch = 1;
+  // Int, receipt denom.
+  string supply_at_boundary = 2;
+  uint32 max_epoch_mint_bps = 3;
+  // Int, receipt denom.
+  string max_epoch_mint_floor = 4;
+  // Int, receipt denom. Shares already minted this epoch. May exceed allowance
+  // after a parameter change.
+  string minted = 5;
+  // Int, receipt denom.
+  // max(floor(supply_at_boundary * max_epoch_mint_bps / 10000), max_epoch_mint_floor)
+  string allowance = 6;
+}
+
+message QueryDepositPreviewRequest {
+  string depositor = 1;
+  // Int, bond denom.
+  string amount = 2;
+}
+
+message QueryDepositPreviewResponse {
+  // The state before the previewed deposit.
+  QueryWasmSnapshotResponse snapshot = 1 [(gogoproto.nullable) = false];
+  // Whether the deposit would succeed. A refusal is a normal response, not a
+  // query error.
+  bool ok = 2;
+  // On refusal, the registered error: codespace "liquidstaking" and its code.
+  // Empty and zero on success.
+  string codespace = 3;
+  uint32 code = 4;
+  // Int, receipt denom. The positive share count immediately before the epoch
+  // allowance is tested. Required on success and on code 8. Empty when it was
+  // not computed.
+  string requested = 5;
+  // Int, bond denom. b_safe after the deposit. Empty on refusal.
+  string b_hat = 6;
+  // Int, receipt denom. Supply after the deposit. Empty on refusal.
+  string s_hat = 7;
+  // Int. ceil(10000 * E / S), where E is exact backing after compounding and
+  // before the deposit is delegated, and S is supply before the mint. Computed
+  // before E is rounded. Empty on refusal.
+  string rate_ceil_bps = 8;
 }

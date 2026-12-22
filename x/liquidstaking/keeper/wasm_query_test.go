@@ -80,6 +80,59 @@ func TestContractReadsPoolRate(t *testing.T) {
 	require.NoError(t, cdc.Unmarshal(bz, &viaGrpc))
 	require.Equal(t, viaStargate, viaGrpc)
 
+	// Exercise the converter's wire format through both Wasm plugins. Encode
+	// the request with the field numbers from binding.proto independently.
+	queryBinding := func(method string, data []byte) map[string]any {
+		t.Helper()
+		path := "/phoenix.liquidstaking.v1.Query/" + method
+		wire, err := chain(reflect1, wasmvmtypes.QueryRequest{Stargate: &wasmvmtypes.StargateQuery{Path: path, Data: data}})
+		require.NoError(t, err)
+		var obj map[string]any
+		require.NoError(t, json.Unmarshal(wire, &obj))
+		binary, err := chain(reflect2, wasmvmtypes.QueryRequest{Grpc: &wasmvmtypes.GrpcQuery{Path: path, Data: data}})
+		require.NoError(t, err)
+		response := custom_queriers.AcceptedQueries()[path]()
+		require.NoError(t, cdc.Unmarshal(binary, response))
+		require.JSONEq(t, string(wire), string(cdc.MustMarshalJSON(response)))
+		return obj
+	}
+	snap := queryBinding("WasmSnapshot", []byte{})
+	require.Equal(t, "1210000", snap["reported_backing"])
+	require.Equal(t, "1210000", snap["b_safe"])
+	require.Equal(t, "1100000", snap["supply"])
+	require.Equal(t, "", snap["pool_cap"])
+	require.Equal(t, false, snap["paused"])
+	require.Equal(t, false, snap["deposits_disabled"])
+	require.IsType(t, "", snap["height"])
+	epoch := snap["epoch"].(map[string]any)
+	require.IsType(t, "", epoch["epoch"])
+	require.IsType(t, float64(0), epoch["max_epoch_mint_bps"])
+	depositor := reflect1.String()
+	data := append([]byte{10, byte(len(depositor))}, depositor...)
+	data = append(data, 18, 3, '1', '1', '0')
+	preview := queryBinding("DepositPreview", data)
+	require.Equal(t, snap, preview["snapshot"])
+	require.Equal(t, true, preview["ok"])
+	require.Equal(t, "100", preview["requested"])
+	require.Equal(t, "1210110", preview["b_hat"])
+	require.Equal(t, "1100100", preview["s_hat"])
+	require.Equal(t, "11000", preview["rate_ceil_bps"])
+	require.Equal(t, "", preview["codespace"])
+	require.Equal(t, float64(0), preview["code"])
+	f.setParams(func(p *types.Params) { p.MaxEpochMintBps = 0; p.MaxEpochMintFloor = math.ZeroInt() })
+	refused := queryBinding("DepositPreview", data)
+	require.Equal(t, false, refused["ok"])
+	require.Equal(t, "liquidstaking", refused["codespace"])
+	require.Equal(t, float64(8), refused["code"])
+	require.Equal(t, "100", refused["requested"])
+	for _, key := range []string{"b_hat", "s_hat", "rate_ceil_bps"} {
+		require.Equal(t, "", refused[key])
+	}
+	f.setParams(func(p *types.Params) { p.DepositsDisabled = true })
+	disabled := queryBinding("DepositPreview", data)
+	require.Equal(t, float64(25), disabled["code"])
+	require.Equal(t, "", disabled["requested"])
+
 	// Any path not on the accept list is still refused, on both plugins.
 	params := "/phoenix.liquidstaking.v1.Query/Params"
 	_, err = chain(reflect1, wasmvmtypes.QueryRequest{Stargate: &wasmvmtypes.StargateQuery{Path: params, Data: []byte{}}})
