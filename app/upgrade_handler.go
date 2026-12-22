@@ -21,6 +21,7 @@ import (
 	v2_21 "github.com/terra-money/core/v2/app/upgrades/v2.21"
 	v2_22 "github.com/terra-money/core/v2/app/upgrades/v2.22"
 	v2_22_1 "github.com/terra-money/core/v2/app/upgrades/v2.22.1"
+	v2_22_2 "github.com/terra-money/core/v2/app/upgrades/v2.22.2"
 	v2_3_0 "github.com/terra-money/core/v2/app/upgrades/v2.3.0"
 	v2_4 "github.com/terra-money/core/v2/app/upgrades/v2.4"
 	v2_5 "github.com/terra-money/core/v2/app/upgrades/v2.5"
@@ -215,6 +216,17 @@ func (app *TerraApp) RegisterUpgradeHandlers() {
 		terraappconfig.Upgrade2_22_1,
 		v2_22_1.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
 	)
+	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
+		terraappconfig.Upgrade2_22_2,
+		v2_22_2.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
+	)
+	// pisco-1 applied v2.22.2-rc. Its handler stays so pisco-1 nodes pass the upgrade module's startup check.
+	if app.ChainID() == "pisco-1" {
+		app.Keepers.UpgradeKeeper.SetUpgradeHandler(
+			terraappconfig.Upgrade2_22_2_rc,
+			v2_22_2.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
+		)
+	}
 }
 
 func (app *TerraApp) RegisterUpgradeStores() {
