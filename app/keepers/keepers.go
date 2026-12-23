@@ -75,6 +75,7 @@ import (
 	ibcconnectiontypes "github.com/cosmos/ibc-go/v11/modules/core/03-connection/types"
 	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
 	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v11/modules/light-clients/06-solomachine"
 	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
 
 	evidencetypes "github.com/cosmos/cosmos-sdk/x/evidence/types"
@@ -567,6 +568,8 @@ func NewTerraAppKeepers(
 	// Create light client modules
 	keepers.TMLightClientModule = ibctm.NewLightClientModule(appCodec, storeProvider)
 	clientKeeper.AddRoute(ibctm.ModuleName, &keepers.TMLightClientModule)
+	soloMachineModule := solomachine.NewLightClientModule(appCodec, storeProvider)
+	clientKeeper.AddRoute(solomachine.ModuleName, &soloMachineModule)
 
 	return keepers
 }
