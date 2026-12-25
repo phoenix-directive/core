@@ -1,2 +1,4 @@
 scripts
 target
+# written by `cargo run --example schema`
+schema

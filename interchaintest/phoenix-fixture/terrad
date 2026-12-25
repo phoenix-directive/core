@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+# interchaintest creates faucet keys before terrad init. Phoenix requires an
+# existing client.toml when the test framework supplies an explicit home.
+previous=
+for arg in "$@"; do
+    if [ "$previous" = "--home" ]; then
+        export TMPDIR="$arg" HOME="$arg"
+        if [ ! -f "$arg/config/client.toml" ]; then
+            mkdir -p "$arg/config"
+            : > "$arg/config/client.toml"
+        fi
+        break
+    fi
+    previous=$arg
+done
+exec /bin/terrad "$@"

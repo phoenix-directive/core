@@ -7,14 +7,14 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/cosmos/gogoproto/proto"
-	ibchooks "github.com/cosmos/ibc-apps/modules/ibc-hooks/v8"
-	icahosttypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
-	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
-	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibchooks "github.com/cosmos/ibc-apps/modules/ibc-hooks/v11"
+	icahosttypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/host/types"
+	icatypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
+	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
+	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
 	"github.com/stretchr/testify/require"
 
 	"github.com/terra-money/core/v2/app"
@@ -24,10 +24,12 @@ import (
 
 type transferRecorder struct {
 	porttypes.IBCModule
-	called bool
+	called  bool
+	version string
 }
 
-func (r *transferRecorder) OnRecvPacket(sdk.Context, channeltypes.Packet, sdk.AccAddress) ibcexported.Acknowledgement {
+func (r *transferRecorder) OnRecvPacket(_ sdk.Context, version string, _ channeltypes.Packet, _ sdk.AccAddress) ibcexported.Acknowledgement {
+	r.version = version
 	r.called = true
 	return channeltypes.NewResultAcknowledgement([]byte{1})
 }
@@ -42,12 +44,13 @@ func checkPacketDispatch(t *testing.T, chain *app.TerraApp, ctx sdk.Context, lis
 	memo := fmt.Sprintf(`{"wasm":{"contract":%q,"msg":{"burn_from":{"owner":%q,"amount":"1"}}}}`, other.String(), listed.String())
 	data := transfertypes.NewFungibleTokenPacketData(config.BondDenom, "1", other.String(), other.String(), memo)
 	packet := channeltypes.NewPacket(data.GetBytes(), 1, transfertypes.PortID, sourceChannel, transfertypes.PortID, destChannel, timeout, 0)
-	require.False(t, middleware.OnRecvPacket(ctx, packet, other).Success())
+	require.False(t, middleware.OnRecvPacket(ctx, transfertypes.V1, packet, other).Success())
 	require.False(t, recorder.called)
 	data.Memo = ""
 	packet.Data = data.GetBytes()
-	require.True(t, middleware.OnRecvPacket(ctx, packet, other).Success())
+	require.True(t, middleware.OnRecvPacket(ctx, transfertypes.V1, packet, other).Success())
 	require.True(t, recorder.called)
+	require.Equal(t, transfertypes.V1, recorder.version)
 
 	const connection = "connection-0"
 	host := chain.Keepers.ICAHostKeeper

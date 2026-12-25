@@ -1,0 +1,7 @@
+reproduced legacy receipt failure
+admitted {"node": "9bf4ab0633d3cb7b38058e93bff2a8303a81b083", "height": 12, "reference": 13, "compared_height": 12, "block_hash": "AB5D182CC67290D521CC812C1D57084C61C0D215A888296704100F7AC386C95F"}
+CheckTx accepted once, committed at 15 response dropped
+offline writer excluded
+reconciled 1C95550D0899A20CFBCF57B0A5ED3E4F6D0F621759368D039578326A0476BA19 sequence advanced once, recipient has 13 uluna
+admitted {"node": "9bf4ab0633d3cb7b38058e93bff2a8303a81b083", "height": 27, "reference": 27, "compared_height": 27, "block_hash": "99A2F965ECA76F3A7C718418D06779AE19EA01F59BA86C49411021AC3A1D0CB3"}
+reconciled 1C95550D0899A20CFBCF57B0A5ED3E4F6D0F621759368D039578326A0476BA19 sequence advanced once, recipient has 13 uluna

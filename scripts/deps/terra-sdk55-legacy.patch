@@ -1,0 +1,438 @@
+diff --git a/types/module/module.go b/types/module/module.go
+index 43d7553..d8eb97d 100644
+--- a/types/module/module.go
++++ b/types/module/module.go
+@@ -456,10 +456,14 @@ func (m *Manager) SetOrderMigrations(moduleNames ...string) {
+ 	m.OrderMigrations = moduleNames
+ }
+ 
+-// RegisterInvariants registers all module invariants
+-//
+-// Deprecated: this function is a no-op and will be removed in the next release of the Cosmos SDK.
+-func (m *Manager) RegisterInvariants(_ sdk.InvariantRegistry) {}
++// RegisterInvariants registers module routes in a stable order for the Terra crisis keeper.
++func (m *Manager) RegisterInvariants(ir sdk.InvariantRegistry) {
++	for _, name := range slices.Sorted(maps.Keys(m.Modules)) {
++		if mod, ok := m.Modules[name].(HasInvariants); ok {
++			mod.RegisterInvariants(ir)
++		}
++	}
++}
+ 
+ // RegisterServices registers all module services
+ func (m *Manager) RegisterServices(cfg Configurator) error {
+diff --git a/x/bank/keeper/invariants.go b/x/bank/keeper/invariants.go
+index 69ee798..5d943a8 100644
+--- a/x/bank/keeper/invariants.go
++++ b/x/bank/keeper/invariants.go
+@@ -4,7 +4,6 @@ import (
+ 	"fmt"
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+-	"github.com/cosmos/cosmos-sdk/types/query"
+ 	"github.com/cosmos/cosmos-sdk/x/bank/types"
+ )
+ 
+@@ -55,11 +54,11 @@ func NonnegativeBalanceInvariant(k ViewKeeper) sdk.Invariant {
+ func TotalSupply(k Keeper) sdk.Invariant {
+ 	return func(ctx sdk.Context) (string, bool) {
+ 		expectedTotal := sdk.Coins{}
+-		supply, _, err := k.GetPaginatedTotalSupply(ctx, &query.PageRequest{Limit: query.PaginationMaxLimit})
+-		if err != nil {
+-			return sdk.FormatInvariant(types.ModuleName, "query supply",
+-				fmt.Sprintf("error querying total supply %v", err)), false
+-		}
++		supply := sdk.Coins{}
++		k.IterateTotalSupply(ctx, func(coin sdk.Coin) bool {
++			supply = supply.Add(coin)
++			return false
++		})
+ 
+ 		k.IterateAllBalances(ctx, func(_ sdk.AccAddress, balance sdk.Coin) bool {
+ 			expectedTotal = expectedTotal.Add(balance)
+diff --git a/x/bank/keeper/terra_invariant_test.go b/x/bank/keeper/terra_invariant_test.go
+new file mode 100644
+index 0000000..5e87411
+--- /dev/null
++++ b/x/bank/keeper/terra_invariant_test.go
+@@ -0,0 +1,23 @@
++package keeper_test
++
++import (
++	sdk "github.com/cosmos/cosmos-sdk/types"
++	"github.com/cosmos/cosmos-sdk/x/bank/keeper"
++)
++
++func (suite *KeeperTestSuite) TestTerraSupplyInvariant() {
++	ctx := sdk.UnwrapSDKContext(suite.ctx)
++	check := keeper.TotalSupply(suite.bankKeeper)
++	_, broken := check(ctx)
++	suite.Require().False(broken)
++
++	coin := sdk.NewInt64Coin("uluna", 123)
++	suite.mockMintCoins(mintAcc)
++	suite.Require().NoError(suite.bankKeeper.MintCoins(ctx, mintAcc.Name, sdk.NewCoins(coin)))
++	_, broken = check(ctx)
++	suite.Require().False(broken)
++
++	suite.Require().NoError(suite.bankKeeper.Supply.Set(ctx, coin.Denom, coin.Amount.AddRaw(1)))
++	_, broken = check(ctx)
++	suite.Require().True(broken)
++}
+diff --git a/x/bank/module.go b/x/bank/module.go
+index 622f4df..d9a7320 100644
+--- a/x/bank/module.go
++++ b/x/bank/module.go
+@@ -283,3 +283,7 @@ func InvokeSetSendRestrictions(
+ 
+ 	return nil
+ }
++
++func (am AppModule) RegisterInvariants(ir sdk.InvariantRegistry) {
++	keeper.RegisterInvariants(ir, am.keeper)
++}
+diff --git a/x/crisis/keeper/genesis_test.go b/x/crisis/keeper/genesis_test.go
+index cf1e86b..fd4ef96 100644
+--- a/x/crisis/keeper/genesis_test.go
++++ b/x/crisis/keeper/genesis_test.go
+@@ -7,7 +7,7 @@ import (
+ 	"go.uber.org/mock/gomock"
+ 
+ 	sdkmath "cosmossdk.io/math"
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
+diff --git a/x/crisis/keeper/keeper.go b/x/crisis/keeper/keeper.go
+index ea72398..d9e2211 100644
+--- a/x/crisis/keeper/keeper.go
++++ b/x/crisis/keeper/keeper.go
+@@ -8,7 +8,7 @@ import (
+ 	"cosmossdk.io/collections"
+ 	"cosmossdk.io/core/address"
+ 	storetypes "cosmossdk.io/core/store"
+-	"cosmossdk.io/log"
++	"cosmossdk.io/log/v2"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+diff --git a/x/crisis/keeper/keeper_test.go b/x/crisis/keeper/keeper_test.go
+index ad7ddbb..da93d07 100644
+--- a/x/crisis/keeper/keeper_test.go
++++ b/x/crisis/keeper/keeper_test.go
+@@ -6,7 +6,7 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 	"go.uber.org/mock/gomock"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
+ 	"github.com/cosmos/cosmos-sdk/runtime"
+diff --git a/x/crisis/keeper/msg_server_test.go b/x/crisis/keeper/msg_server_test.go
+index 62871f1..99d7921 100644
+--- a/x/crisis/keeper/msg_server_test.go
++++ b/x/crisis/keeper/msg_server_test.go
+@@ -7,7 +7,7 @@ import (
+ 	"go.uber.org/mock/gomock"
+ 
+ 	sdkmath "cosmossdk.io/math"
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
+ 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
+diff --git a/x/crisis/migrations/v2/migrate_test.go b/x/crisis/migrations/v2/migrate_test.go
+index b393689..f186814 100644
+--- a/x/crisis/migrations/v2/migrate_test.go
++++ b/x/crisis/migrations/v2/migrate_test.go
+@@ -5,7 +5,7 @@ import (
+ 
+ 	"github.com/stretchr/testify/require"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/runtime"
+ 	"github.com/cosmos/cosmos-sdk/testutil"
+diff --git a/x/crisis/terra_modules_test.go b/x/crisis/terra_modules_test.go
+new file mode 100644
+index 0000000..bfb2b46
+--- /dev/null
++++ b/x/crisis/terra_modules_test.go
+@@ -0,0 +1,35 @@
++package crisis_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	sdk "github.com/cosmos/cosmos-sdk/types"
++	"github.com/cosmos/cosmos-sdk/types/module"
++	"github.com/cosmos/cosmos-sdk/x/bank"
++	"github.com/cosmos/cosmos-sdk/x/crisis/keeper"
++	"github.com/cosmos/cosmos-sdk/x/distribution"
++	"github.com/cosmos/cosmos-sdk/x/gov"
++	"github.com/cosmos/cosmos-sdk/x/staking"
++)
++
++func TestTerraCrisisRoutes(t *testing.T) {
++	manager := module.NewManager(staking.AppModule{}, gov.AppModule{}, distribution.AppModule{}, bank.AppModule{})
++	var registry keeper.Keeper
++	manager.RegisterInvariants(&registry)
++	var routes []string
++	for _, route := range registry.Routes() {
++		require.NotNil(t, route.Invar)
++		routes = append(routes, route.FullRoute())
++	}
++	require.Equal(t, []string{
++		"bank/nonnegative-outstanding", "bank/total-supply",
++		"distribution/nonnegative-outstanding", "distribution/can-withdraw",
++		"distribution/reference-count", "distribution/module-account",
++		"gov/module-account", "staking/module-accounts", "staking/nonnegative-power",
++		"staking/positive-delegation", "staking/delegator-shares",
++	}, routes)
++}
++
++var _ sdk.InvariantRegistry = (*keeper.Keeper)(nil)
+diff --git a/x/distribution/module.go b/x/distribution/module.go
+index 9827fd5..9ebf178 100644
+--- a/x/distribution/module.go
++++ b/x/distribution/module.go
+@@ -253,3 +253,7 @@ func ProvideModule(in ModuleInputs) ModuleOutputs {
+ 		Hooks:       staking.StakingHooksWrapper{StakingHooks: k.Hooks()},
+ 	}
+ }
++
++func (am AppModule) RegisterInvariants(ir sdk.InvariantRegistry) {
++	keeper.RegisterInvariants(ir, am.keeper)
++}
+diff --git a/x/gov/module.go b/x/gov/module.go
+index d9197d2..a9671ba 100644
+--- a/x/gov/module.go
++++ b/x/gov/module.go
+@@ -238,3 +238,7 @@ func (am AppModule) WeightedOperationsX(weights simsx.WeightSource, reg simsx.Re
+ 	reg.Add(weights.Get("cancel_proposal", 5), simulation.MsgCancelProposalFactory(am.keeper, state))
+ 	reg.Add(weights.Get("legacy_text_proposal", 5), simulation.MsgSubmitLegacyProposalFactory(am.keeper, simulation.SimulateLegacyTextProposalContent))
+ }
++
++func (am AppModule) RegisterInvariants(ir sdk.InvariantRegistry) {
++	keeper.RegisterInvariants(ir, am.keeper, am.bankKeeper)
++}
+diff --git a/x/params/keeper/common_test.go b/x/params/keeper/common_test.go
+index 7f5e0fb..6a90ac9 100644
+--- a/x/params/keeper/common_test.go
++++ b/x/params/keeper/common_test.go
+@@ -1,7 +1,7 @@
+ package keeper_test
+ 
+ import (
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdktestutil "github.com/cosmos/cosmos-sdk/testutil"
+diff --git a/x/params/keeper/keeper.go b/x/params/keeper/keeper.go
+index a57124d..248e66e 100644
+--- a/x/params/keeper/keeper.go
++++ b/x/params/keeper/keeper.go
+@@ -1,8 +1,8 @@
+ package keeper
+ 
+ import (
+-	"cosmossdk.io/log"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+diff --git a/x/params/keeper/keeper_test.go b/x/params/keeper/keeper_test.go
+index 3f68c91..4e8a99f 100644
+--- a/x/params/keeper/keeper_test.go
++++ b/x/params/keeper/keeper_test.go
+@@ -8,8 +8,8 @@ import (
+ 	"github.com/stretchr/testify/suite"
+ 
+ 	"cosmossdk.io/math"
+-	"cosmossdk.io/store/prefix"
+-	storetypes "cosmossdk.io/store/types"
++	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/baseapp"
+ 	"github.com/cosmos/cosmos-sdk/testutil"
+diff --git a/x/params/module.go b/x/params/module.go
+index 133900c..4e3e49c 100644
+--- a/x/params/module.go
++++ b/x/params/module.go
+@@ -8,7 +8,7 @@ import (
+ 	modulev1 "cosmossdk.io/api/cosmos/params/module/v1"
+ 	"cosmossdk.io/core/appmodule"
+ 	"cosmossdk.io/depinject"
+-	store "cosmossdk.io/store/types"
++	store "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/client"
+ 	"github.com/cosmos/cosmos-sdk/codec"
+diff --git a/x/params/proposal_handler_test.go b/x/params/proposal_handler_test.go
+index 01b300e..13941bd 100644
+--- a/x/params/proposal_handler_test.go
++++ b/x/params/proposal_handler_test.go
+@@ -1,13 +1,12 @@
+ package params_test
+ 
+ import (
+-	"context"
++	"fmt"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/suite"
+-	"go.uber.org/mock/gomock"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/testutil"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+@@ -15,23 +14,19 @@ import (
+ 	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
+ 	"github.com/cosmos/cosmos-sdk/x/params"
+ 	"github.com/cosmos/cosmos-sdk/x/params/keeper"
+-	paramstestutil "github.com/cosmos/cosmos-sdk/x/params/testutil"
+ 	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
+ 	"github.com/cosmos/cosmos-sdk/x/params/types/proposal"
+ 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+ )
+ 
+-// StakingKeeper defines the expected staking keeper
+-type StakingKeeper interface {
+-	MaxValidators(ctx context.Context) (res uint32, err error)
+-}
++const maxValidatorsKey = "MaxValidators"
+ 
+ type HandlerTestSuite struct {
+ 	suite.Suite
+ 
+-	ctx           sdk.Context
+-	govHandler    govv1beta1.Handler
+-	stakingKeeper StakingKeeper
++	ctx        sdk.Context
++	govHandler govv1beta1.Handler
++	subspace   paramtypes.Subspace
+ }
+ 
+ func (suite *HandlerTestSuite) SetupTest() {
+@@ -41,13 +36,15 @@ func (suite *HandlerTestSuite) SetupTest() {
+ 
+ 	ctx := testutil.DefaultContext(key, tkey)
+ 	paramsKeeper := keeper.NewKeeper(encodingCfg.Codec, encodingCfg.Amino, key, tkey)
+-	paramsKeeper.Subspace("staking").WithKeyTable(stakingtypes.ParamKeyTable()) //nolint:staticcheck // TODO: depreacte this test case
+-	ctrl := gomock.NewController(suite.T())
+-	stakingKeeper := paramstestutil.NewMockStakingKeeper(ctrl)
+-	stakingKeeper.EXPECT().MaxValidators(ctx).Return(uint32(1), nil)
+-
++	suite.subspace = paramsKeeper.Subspace(stakingtypes.ModuleName).WithKeyTable(paramtypes.NewKeyTable(
++		paramtypes.NewParamSetPair([]byte(maxValidatorsKey), uint32(0), func(value any) error {
++			if n, ok := value.(uint32); !ok || n == 0 {
++				return fmt.Errorf("invalid validator count: %v", value)
++			}
++			return nil
++		}),
++	))
+ 	suite.govHandler = params.NewParamChangeProposalHandler(paramsKeeper)
+-	suite.stakingKeeper = stakingKeeper
+ 	suite.ctx = ctx
+ }
+ 
+@@ -68,17 +65,17 @@ func (suite *HandlerTestSuite) TestProposalHandler() {
+ 	}{
+ 		{
+ 			"all fields",
+-			testProposal(proposal.NewParamChange(stakingtypes.ModuleName, string(stakingtypes.KeyMaxValidators), "1")),
++			testProposal(proposal.NewParamChange(stakingtypes.ModuleName, maxValidatorsKey, "1")),
+ 			func() {
+-				maxVals, err := suite.stakingKeeper.MaxValidators(suite.ctx)
+-				suite.Require().NoError(err)
++				var maxVals uint32
++				suite.subspace.Get(suite.ctx, []byte(maxValidatorsKey), &maxVals)
+ 				suite.Require().Equal(uint32(1), maxVals)
+ 			},
+ 			false,
+ 		},
+ 		{
+ 			"invalid type",
+-			testProposal(proposal.NewParamChange(stakingtypes.ModuleName, string(stakingtypes.KeyMaxValidators), "-")),
++			testProposal(proposal.NewParamChange(stakingtypes.ModuleName, maxValidatorsKey, "-")),
+ 			func() {},
+ 			true,
+ 		},
+diff --git a/x/params/types/common_test.go b/x/params/types/common_test.go
+index 2300a41..068ddb4 100644
+--- a/x/params/types/common_test.go
++++ b/x/params/types/common_test.go
+@@ -5,7 +5,7 @@ import (
+ 	"fmt"
+ 	"time"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/x/params/types"
+ )
+diff --git a/x/params/types/subspace.go b/x/params/types/subspace.go
+index 3928516..807625d 100644
+--- a/x/params/types/subspace.go
++++ b/x/params/types/subspace.go
+@@ -5,8 +5,8 @@ import (
+ 	"maps"
+ 	"reflect"
+ 
+-	"cosmossdk.io/store/prefix"
+-	storetypes "cosmossdk.io/store/types"
++	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+diff --git a/x/params/types/subspace_test.go b/x/params/types/subspace_test.go
+index 5f0d24d..00dacea 100644
+--- a/x/params/types/subspace_test.go
++++ b/x/params/types/subspace_test.go
+@@ -10,10 +10,9 @@ import (
+ 	dbm "github.com/cosmos/cosmos-db"
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"cosmossdk.io/log"
+-	"cosmossdk.io/store"
+-	"cosmossdk.io/store/metrics"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	"github.com/cosmos/cosmos-sdk/store/v2"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+@@ -34,7 +33,7 @@ type SubspaceTestSuite struct {
+ func (suite *SubspaceTestSuite) SetupTest() {
+ 	db := dbm.NewMemDB()
+ 
+-	ms := store.NewCommitMultiStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
++	ms := store.NewCommitMultiStore(db, log.NewNopLogger())
+ 	ms.MountStoreWithDB(key, storetypes.StoreTypeIAVL, db)
+ 	ms.MountStoreWithDB(tkey, storetypes.StoreTypeTransient, db)
+ 	suite.NoError(ms.LoadLatestVersion())
+diff --git a/x/staking/module.go b/x/staking/module.go
+index 1fdd9f0..3594aab 100644
+--- a/x/staking/module.go
++++ b/x/staking/module.go
+@@ -295,3 +295,7 @@ func (am AppModule) WeightedOperationsX(weights simsx.WeightSource, reg simsx.Re
+ 	reg.Add(weights.Get("msg_begin_redelegate", 100), simulation.MsgBeginRedelegateFactory(am.keeper))
+ 	reg.Add(weights.Get("msg_cancel_unbonding_delegation", 100), simulation.MsgCancelUnbondingDelegationFactory(am.keeper))
+ }
++
++func (am AppModule) RegisterInvariants(ir sdk.InvariantRegistry) {
++	keeper.RegisterInvariants(ir, am.keeper)
++}

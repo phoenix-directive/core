@@ -1,0 +1,57 @@
+diff --git a/capability_test.go b/capability_test.go
+index 1ed4cb1..58f33c6 100644
+--- a/capability_test.go
++++ b/capability_test.go
+@@ -5,10 +5,9 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"cosmossdk.io/log"
+-	"cosmossdk.io/store"
+-	"cosmossdk.io/store/metrics"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	"github.com/cosmos/cosmos-sdk/store/v2"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	dbm "github.com/cosmos/cosmos-db"
+ 	"github.com/cosmos/cosmos-sdk/codec"
+@@ -52,7 +51,7 @@ func (suite *CapabilityTestSuite) SetupTest() {
+ 
+ func (suite *CapabilityTestSuite) NewTestContext() sdk.Context {
+ 	db := dbm.NewMemDB()
+-	cms := store.NewCommitMultiStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
++	cms := store.NewCommitMultiStore(db, log.NewNopLogger())
+ 	cms.MountStoreWithDB(suite.storeKey, storetypes.StoreTypeIAVL, db)
+ 	cms.MountStoreWithDB(suite.memStoreKey, storetypes.StoreTypeMemory, db)
+ 	cms.MountStoreWithDB(suite.mockMemStoreKey, storetypes.StoreTypeMemory, db)
+diff --git a/keeper/keeper.go b/keeper/keeper.go
+index f74ccc3..f2c8cb3 100644
+--- a/keeper/keeper.go
++++ b/keeper/keeper.go
+@@ -5,9 +5,9 @@ import (
+ 	"strings"
+ 
+ 	errorsmod "cosmossdk.io/errors"
+-	"cosmossdk.io/log"
+-	"cosmossdk.io/store/prefix"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+diff --git a/keeper/keeper_test.go b/keeper/keeper_test.go
+index befdfef..8b20bb1 100644
+--- a/keeper/keeper_test.go
++++ b/keeper/keeper_test.go
+@@ -6,7 +6,7 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/testutil"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"

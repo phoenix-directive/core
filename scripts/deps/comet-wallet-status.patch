@@ -1,0 +1,88 @@
+--- a/rpc/core/routes.go
++++ b/rpc/core/routes.go
+@@ -1,6 +1,8 @@
+ package core
+ 
+ import (
++	"os"
++
+ 	rpc "github.com/cometbft/cometbft/rpc/jsonrpc/server"
+ )
+ 
+@@ -18,7 +20,7 @@
+ 
+ 		// info AP
+ 		"health":               rpc.NewRPCFunc(env.Health, ""),
+-		"status":               rpc.NewRPCFunc(env.Status, ""),
++		"status":               rpc.NewRPCFunc(walletStatus(env.Status, os.Getenv("PLEDGE_WALLET_RPC_CHAIN_ID")), ""),
+ 		"net_info":             rpc.NewRPCFunc(env.NetInfo, ""),
+ 		"blockchain":           rpc.NewRPCFunc(env.BlockchainInfo, "minHeight,maxHeight", rpc.Cacheable()),
+ 		"genesis":              rpc.NewRPCFunc(env.Genesis, "", rpc.Cacheable()),
+--- /dev/null
++++ b/rpc/core/wallet_status.go
+@@ -0,0 +1,26 @@
++package core
++
++import (
++	ctypes "github.com/cometbft/cometbft/rpc/core/types"
++	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
++)
++
++type statusFunc func(*rpctypes.Context) (*ctypes.ResultStatus, error)
++
++// walletStatus is installed only on the public RPC route at startup. Keep
++// Environment.Status, P2P handshakes and consensus versions native. Older
++// CosmJS falls back to base64 attributes unless it sees a supported prefix.
++func walletStatus(native statusFunc, chainID string) statusFunc {
++	if chainID == "" {
++		return native
++	}
++	return func(ctx *rpctypes.Context) (*ctypes.ResultStatus, error) {
++		status, err := native(ctx)
++		if err != nil || status == nil || status.NodeInfo.Network != chainID || status.NodeInfo.Version != "0.39.0" {
++			return status, err
++		}
++		view := *status
++		view.NodeInfo.Version = "0.38.0+pledge.rpc.comet.0.40.1"
++		return &view, nil
++	}
++}
+--- /dev/null
++++ b/rpc/core/wallet_status_test.go
+@@ -0,0 +1,36 @@
++package core
++
++import (
++	"errors"
++	"testing"
++
++	ctypes "github.com/cometbft/cometbft/rpc/core/types"
++	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
++	"github.com/stretchr/testify/require"
++)
++
++func TestWalletStatus(t *testing.T) {
++	for _, tc := range []struct{ chain, version, want string }{
++		{"", "0.39.0", "0.39.0"},
++		{"other", "0.39.0", "0.39.0"},
++		{"fixture", "0.40.0", "0.40.0"},
++		{"fixture", "0.39.0", "0.38.0+pledge.rpc.comet.0.40.1"},
++	} {
++		raw := ctypes.ResultStatus{}
++		raw.NodeInfo.Network = "fixture"
++		raw.NodeInfo.Version = tc.version
++		raw.SyncInfo.LatestBlockHeight = 99
++		raw.SyncInfo.CatchingUp = true
++		expected := raw
++		expected.NodeInfo.Version = tc.want
++		native := func(*rpctypes.Context) (*ctypes.ResultStatus, error) { return &raw, nil }
++		got, err := walletStatus(native, tc.chain)(nil)
++		require.NoError(t, err)
++		require.Equal(t, expected, *got)
++		require.Equal(t, tc.version, raw.NodeInfo.Version)
++	}
++	failure := errors.New("status failed")
++	got, err := walletStatus(func(*rpctypes.Context) (*ctypes.ResultStatus, error) { return nil, failure }, "fixture")(nil)
++	require.Nil(t, got)
++	require.ErrorIs(t, err, failure)
++}

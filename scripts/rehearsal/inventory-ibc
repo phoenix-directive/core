@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Inventory Phoenix IBC at one explicit height. Resume within the same output directory."""
+import argparse
+import base64
+import hashlib
+import json
+import re
+import time
+from collections import Counter
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("rest")
+parser.add_argument("height", type=int)
+parser.add_argument("directory", type=Path)
+args = parser.parse_args()
+if args.height < 1:
+    parser.error("a positive block height is required")
+endpoint = args.rest.rstrip("/")
+
+
+def block_identity():
+    # Chain ID and height can both survive a rehearsal network reset.
+    url = endpoint + f"/cosmos/base/tendermint/v1beta1/blocks/{args.height}"
+    with urlopen(url, timeout=30) as response:
+        result = json.load(response)
+    header = (result.get("sdk_block") or result["block"])["header"]
+    digest = result["block_id"]["hash"]
+    if re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        digest = bytes.fromhex(digest)
+    else:
+        digest = base64.b64decode(digest, validate=True)
+    if len(digest) != 32 or int(header["height"]) != args.height or not header["chain_id"]:
+        raise ValueError("invalid block identity for IBC inventory")
+    return header["chain_id"], digest.hex().upper()
+
+
+chain, block_hash = block_identity()
+# Keep endpoint credentials out of the cache path and the report.
+source = hashlib.sha256(json.dumps([endpoint, chain, block_hash]).encode()).hexdigest()
+root = args.directory / str(args.height) / source
+root.mkdir(parents=True, exist_ok=True)
+
+
+# Avoid downloading a full block per channel. Publish completed queries in
+# batches only after checking that the pinned block still matches.
+pending_cache = {}
+
+
+def checkpoint():
+    if block_identity() != (chain, block_hash):
+        raise RuntimeError("block history changed during IBC inventory")
+    for cache, records in pending_cache.items():
+        with NamedTemporaryFile(mode="w", dir=root, delete=False) as temp:
+            json.dump(records, temp)
+        Path(temp.name).replace(cache)
+    pending_cache.clear()
+
+
+def pages(path, field, filename):
+    cache = root / (quote(filename, safe="") + ".json")
+    if cache.exists():
+        return json.loads(cache.read_text())
+    query = {"pagination.limit": 500}
+    records = []
+    seen = set()
+    while True:
+        time.sleep(.3)
+        req = Request(endpoint + "/ibc/core/" + path + "?" + urlencode(query),
+                      headers={"x-cosmos-block-height": str(args.height)})
+        with urlopen(req, timeout=30) as response:
+            data = json.load(response)
+            served = (data.get("height") or {}).get("revision_height") or response.headers.get("grpc-metadata-x-cosmos-block-height")
+            if str(served) != str(args.height):
+                raise RuntimeError(f"expected {args.height}, received {served} for {path}")
+        records.extend(data[field])
+        key = data["pagination"]["next_key"]
+        if not key:
+            break
+        if key in seen:
+            raise RuntimeError(f"repeated pagination key for {path}")
+        seen.add(key)
+        query["pagination.key"] = key
+    pending_cache[cache] = records
+    if len(pending_cache) >= 25:
+        checkpoint()
+    return records
+
+
+channels = pages("channel/v1/channels", "channels", "channels")
+clients = pages("client/v1/client_states", "client_states", "clients")
+connections = pages("connection/v1/connections", "connections", "connections")
+checkpoint()
+# IBC v11 removed upgrade_sequence. Its absence is not evidence of zero.
+sequences_available = all("upgrade_sequence" in c for c in channels)
+summary = dict(height=args.height, chain_id=chain, block_hash=block_hash,
+               channels=Counter(c["state"] for c in channels),
+               clients=Counter(c["client_state"]["@type"] for c in clients),
+               connections=Counter(c["state"] for c in connections),
+               upgraded=([c["channel_id"] for c in channels if int(c["upgrade_sequence"])]
+                         if sequences_available else None))
+pending = {}
+for c in channels:
+    if c["state"] in ("STATE_INIT", "STATE_TRYOPEN"):
+        continue
+    channel = c["channel_id"]
+    port = quote(c["port_id"], safe="")
+    packets = pages(f"channel/v1/channels/{channel}/ports/{port}/packet_commitments",
+                    "commitments", channel)
+    if packets:
+        pending[channel] = len(packets)
+checkpoint()
+print(json.dumps(summary))
+print(json.dumps(dict(outstanding_commitments=pending, total=sum(pending.values()))))

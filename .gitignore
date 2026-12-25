@@ -63,3 +63,7 @@ scripts/tests/vesting-accounts/.vesting-periods.json
 node_modules
 test-data
 chain-upgrade-data
+/.pledge-deps/
+
+/.deps/
+/.deps-stage-*/

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
+	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
 
 	corestoretypes "cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -28,10 +29,9 @@ func NewKeeper(
 	bankKeeper types.BankKeeper,
 	stakingKeeper types.StakingKeeper,
 	distrKeeper types.DistributionKeeper,
-	ics4Wrapper types.ICS4Wrapper,
+	ics4Wrapper porttypes.ICS4Wrapper,
 	channelKeeper types.ChannelKeeper,
-	portKeeper types.PortKeeper,
-	capabilityKeeper types.CapabilityKeeper,
+	channelKeeperV2 types.ChannelKeeperV2,
 	portSource types.ICS20TransferPortSource,
 	router wasmkeeper.MessageRouter,
 	grpcQueryRouter wasmkeeper.GRPCQueryRouter,
@@ -51,8 +51,7 @@ func NewKeeper(
 		distrKeeper,
 		ics4Wrapper,
 		channelKeeper,
-		portKeeper,
-		capabilityKeeper,
+		channelKeeperV2,
 		portSource,
 		router,
 		grpcQueryRouter,

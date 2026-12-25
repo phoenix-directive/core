@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Prepare checksum-locked, locally patched public Go modules for this checkout."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+PATCHES = ROOT / "scripts" / "deps"
+TARGET = ROOT / ".deps"
+ENV = {**os.environ, "GOWORK": "off"}
+
+
+def prepare(stage):
+    env = {**ENV, "GIT_CEILING_DIRECTORIES": str(stage)}
+    download = stage.parent / "downloads"
+    download.mkdir()
+    (download / "go.mod").write_text("module build.invalid/pledge-dependencies\n\ngo 1.26.11\n")
+    sources = {}
+    for line in (PATCHES / "modules.lock").read_text().splitlines():
+        module, expected = line.split()
+        result = subprocess.run(["go", "mod", "download", "-json", module],
+                                cwd=download, env=ENV, stdout=subprocess.PIPE)
+        if result.returncode:
+            raise SystemExit(f"Failed to download {module}: {result.stdout.decode().strip()}")
+        record = json.loads(result.stdout)
+        if record.get("Sum") != expected:
+            raise ValueError(f"Go module checksum mismatch for {module}")
+        sources[module] = Path(record["Dir"])
+        # Some compatibility code is copied from a subdirectory of a module.
+        # Retain its upstream notices alongside the complete module copies.
+        notices = stage / "notices" / module
+        for item in sources[module].iterdir():
+            if item.is_file() and item.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")):
+                notices.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, notices / item.name)
+
+    def overlay(origin, destination):
+        if origin.is_file():
+            shutil.copyfile(origin, destination)
+        else:
+            shutil.copytree(origin, destination, dirs_exist_ok=True)
+            for path in (destination, *destination.rglob("*")):
+                path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+    def patch(destination, *names):
+        for name in names:
+            subprocess.run(["git", "apply", PATCHES / (name + ".patch")],
+                           cwd=destination, env=env, check=True)
+
+    sdk = stage / "sdk"
+    terra53 = sources["github.com/phoenix-directive/cosmos-sdk@v0.53.7-terra.0"]
+    terra50 = sources["github.com/phoenix-directive/cosmos-sdk@v0.50.15-terra.0"]
+    api53 = sources["cosmossdk.io/api@v0.9.2"]
+    overlay(sources["github.com/cosmos/cosmos-sdk@v0.55.2"], sdk)
+    # Terra's pinned v0.53 fork carries Phoenix's donation wire types and
+    # handler. Keep upstream 0.55 account creation, CLI and service wiring
+    # except for the additions in sdk-vesting-donation.patch.
+    for subpath in ("proto/cosmos/vesting/v1beta1/tx.proto",
+                    "x/auth/vesting/types/tx.pb.go", "x/auth/vesting/types/msgs.go",
+                    "x/auth/vesting/types/expected_keepers.go", "x/auth/vesting/msg_server.go"):
+        overlay(terra53 / subpath, sdk / subpath)
+    for subpath in ("x/params", "x/crisis", "baseapp/params_legacy.go"):
+        overlay(terra53 / subpath, sdk / subpath)
+    for module in ("bank", "distribution", "gov", "staking"):
+        subpath = Path("x", module, "keeper", "invariants.go")
+        overlay(terra50 / subpath, sdk / subpath)
+    overlay(sources["cosmossdk.io/api@v1.1.0"], sdk / "terra-api")
+    for module in ("params", "crisis"):
+        subpath = Path("cosmos", module)
+        overlay(api53 / subpath, sdk / "terra-api" / subpath)
+    # The second patch gives x/liquidstaking's delegator account instant
+    # redelegation and bills it in Slash for stake it moved away.
+    patch(sdk, "terra-sdk55-legacy", "sdk-v0.55.2-module-stake")
+    patch(sdk, "sdk-vesting-donation", "sdk-legacy-events")
+    patch(sdk, "sdk-account-sequence")
+    subprocess.run(["go", "mod", "edit", "-replace=cosmossdk.io/api=./terra-api"],
+                   cwd=sdk, env=ENV, check=True)
+
+    modules = [
+        ("github.com/cometbft/cometbft@v0.40.1", "comet", ["comet-genesis-reference", "comet-legacy-events", "comet-wallet-status"]),
+        ("github.com/cosmos/iavl@v1.2.9", "iavl", ["iavl-v1.2.9-pruning"]),
+        ("github.com/CosmWasm/wasmd@v0.70.6", "wasmd", ["wasmd-v0.70.6", "wasmd-fee-version", "wasmd-build-address"]),
+        ("github.com/cosmos/ibc-go/modules/capability@v1.0.1", "capability", ["capability-v1.0.1-sdk55"]),
+        ("github.com/cosmos/ibc-go/v11@v11.2.0", "ibc11", ["ibc-v11.2.0-legacy-params"]),
+        ("github.com/cosmos/ibc-apps/modules/ibc-hooks/v11@v11.0.0", "ibc-hooks", ["ibc-hooks-v11-store"]),
+        ("cosmossdk.io/tools/rosetta@v0.2.1-0.20230613133644-0a778132a60f", "rosetta", ["rosetta-sdk55"]),
+        ("github.com/cosmos/ibc-apps/modules/async-icq/v8@v8.0.0", "icq", ["async-icq-v8-sdk55"]),
+    ]
+    for module, path, patches in modules:
+        overlay(sources[module], stage / path)
+        patch(stage / path, *patches)
+    # v11 retains the original trace protobuf only for migration. Expose the
+    # same generated type at its declared public path without registering it twice.
+    transfer = stage / "ibc11/modules/apps/transfer"
+    (transfer / "internal/types/denomtrace.pb.go").rename(transfer / "types/denomtrace.pb.go")
+    patch(stage / "ibc11", "ibc-v11-legacy-traces")
+    # Only ibc-go's test simulator needs the SDK 0.55 constructor and fee pool changes.
+    patch(stage / "ibc11", "ibc-v11-simapp-sdk55")
+    fee = Path("modules/apps/29-fee")
+    overlay(sources["github.com/cosmos/ibc-go/v8@v8.8.0"] / fee, stage / "ibc11" / fee)
+    patch(stage / "ibc11" / fee, "ibc-fee-v8-sdk55")
+
+
+def main():
+    h = hashlib.sha256()
+    for path in [Path(__file__), *sorted(PATCHES.iterdir())]:
+        h.update(path.name.encode() + b"\0")
+        h.update(hashlib.sha256(path.read_bytes()).digest())
+    version = h.hexdigest()
+    marker = TARGET / ".prepared"
+    if marker.exists() and marker.read_text().strip() == version:
+        return
+    if TARGET.exists():
+        raise SystemExit("Move the existing .deps directory aside and rerun scripts/prepare-deps for this version.")
+    with tempfile.TemporaryDirectory(prefix=".deps-stage-", dir=ROOT) as scratch:
+        stage = Path(scratch) / "modules"
+        stage.mkdir()
+        prepare(stage)
+        (stage / ".prepared").write_text(version + "\n")
+        try:
+            stage.rename(TARGET)
+        except OSError:
+            if not marker.exists() or marker.read_text().strip() != version:
+                raise
+
+
+if __name__ == "__main__":
+    main()

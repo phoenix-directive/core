@@ -46,6 +46,10 @@ func (h StakingHooks) BeforeDelegationRemoved(ctx context.Context, del sdk.AccAd
 func (StakingHooks) AfterValidatorCreated(context.Context, sdk.ValAddress) error   { return nil }
 func (StakingHooks) BeforeValidatorModified(context.Context, sdk.ValAddress) error { return nil }
 
+func (StakingHooks) AfterValidatorConsKeyUpdated(context.Context, sdk.ConsAddress, sdk.ConsAddress, sdk.ValAddress) error {
+	return nil
+}
+
 // AfterValidatorRemoved resets an unsafe withdraw address of a listed
 // operator first: the distribution hook force-withdraws the removed
 // validator's commission to the withdraw address of the operator account

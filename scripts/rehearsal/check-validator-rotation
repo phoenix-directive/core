@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Rehearse Ed25519 key rotation on a disposable single-validator chain."""
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+from validator_fixture import broadcast, cli, fixture, node, query, request
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("candidate", type=Path)
+parser.add_argument("--evidence", type=Path, help="directory for public block_results replay files")
+args = parser.parse_args()
+binary = args.candidate.resolve()
+
+
+def fresh(home, name):
+    temp = home.parent / name
+    subprocess.run([binary, "init", name, "--home", temp, "--chain-id", "pledge-key-fixture"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+    key = temp / "config/priv_validator_key.json"
+    pubkey = json.loads(key.read_text())["pub_key"]
+    return key, json.dumps({"@type": "/cosmos.crypto.ed25519.PubKey", "key": pubkey["value"]})
+
+
+def attributes(events, name):
+    event, = [e for e in events if e["type"] == name]
+    return {a["key"]: a["value"] for a in event["attributes"]}
+
+
+def signing():
+    info, = query(binary, "slashing", "signing-infos")["info"]
+    info.setdefault("start_height", "0")
+    info.setdefault("missed_blocks_counter", "0")
+    return info
+
+
+def balance():
+    return int(query(binary, "bank", "balance", account, "uluna")["balance"]["amount"])
+
+
+def check_vote(height, addr):
+    validator, = request(f"validators?height={height}")["validators"]
+    sig, = request(f"commit?height={height}")["signed_header"]["commit"]["signatures"]
+    assert validator["address"] == sig["validator_address"] == addr
+    assert sig["signature"] and validator["voting_power"] == power
+
+
+with fixture(binary, "pledge-key-fixture") as (home, account):
+    replacement, pk = fresh(home, "next")
+    _, retry = fresh(home, "retry")
+    active = home / "config/priv_validator_key.json"
+    previous = json.loads(active.read_text())["address"]
+    current = json.loads(replacement.read_text())["address"]
+    with node(binary) as wait:
+        wait(lambda: request("block?height=3"))
+        start = signing()
+        validator, = query(binary, "staking", "validators")["validators"]
+        operator = validator["operator_address"]
+        original_rewards = query(binary, "distribution", "validator-outstanding-rewards", operator)
+        power = request("validators")["validators"][0]["voting_power"]
+        fee = query(binary, "staking", "params")
+        fee = fee.get("params", fee)["key_rotation_fee"]
+        before = balance()
+        txid = broadcast(binary, wait, "staking", "rotate-cons-pub-key", pk)
+        tx = request("tx?hash=0x" + txid)
+        schedule = attributes(tx["tx_result"]["events"], "rotate_cons_pubkey")
+        submitted, activation = int(tx["height"]), int(schedule["apply_height"])
+        print("scheduled", submitted, activation, schedule, flush=True)
+        assert schedule["validator"] == operator and schedule["old_cons_addr"] == start["address"]
+        assert fee["denom"] == "uluna" and before - balance() == int(fee["amount"]) > 0
+        wait(lambda: request(f"block?height={activation - 1}"))
+        for height in range(submitted, activation):
+            check_vote(height, previous)
+
+    # Only after the original process exits. The replacement key has never signed.
+    shutil.copyfile(replacement, active)
+    shutil.copyfile(replacement.parents[1] / "data/priv_validator_state.json",
+                    home / "data/priv_validator_state.json")
+    with node(binary) as wait:
+        wait(lambda: request(f"block?height={activation + 2}"))
+        for height in range(activation, activation + 3):
+            check_vote(height, current)
+        raw = [request(f"block_results?height={h}") for h in range(submitted, activation + 1)]
+        events = raw[-1]["finalize_block_events"]
+        applied = attributes(events, "apply_cons_pubkey_rotation")
+        assert all(applied[k] == schedule[k] for k in ("validator", "old_cons_addr", "new_cons_addr"))
+        end = signing()
+        try:
+            query(binary, "slashing", "signing-info", start["address"])
+        except RuntimeError as err:
+            if "SigningInfo not found" not in str(err):
+                raise
+        else:
+            raise AssertionError("old address still has active signing info")
+        rewards = query(binary, "distribution", "validator-outstanding-rewards", operator)
+        print("operator rewards", original_rewards, rewards, flush=True)
+        assert end["address"] == schedule["new_cons_addr"]
+        assert end["start_height"] == start["start_height"]
+        assert int(end["index_offset"]) > int(start["index_offset"])
+        assert end["missed_blocks_counter"] == start["missed_blocks_counter"]
+        broadcast(binary, wait, "staking", "rotate-cons-pub-key", retry,
+                  expected_error="max consensus pubkey rotations")
+        assert balance() == before - int(fee["amount"])
+        print("activated", applied, end, flush=True)
+
+    # Avoid exporting between a precommit and the application's commit.
+    # If the signer is ahead, let the original database replay the WAL.
+    snapshot = home / "export.json"
+    for attempt in range(3):
+        with node(binary) as wait:
+            wait(lambda: request(f"block?height={activation + 6}"))
+            assert signing()["address"] == end["address"]
+            check_vote(activation + 6, current)
+            target = int(request("status")["sync_info"]["latest_block_height"]) + 1
+            deadline = time.monotonic() + 30
+            while int(request("status")["sync_info"]["latest_block_height"]) < target:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("restart failed to advance")
+                time.sleep(0.025)
+        cli(binary, "export", "--output-document", snapshot)
+        exported = json.loads(snapshot.read_text())
+        signer = json.loads((home / "data/priv_validator_state.json").read_text())
+        if int(signer["height"]) < int(exported["initial_height"]):
+            break
+    else:
+        raise RuntimeError("signer ahead of export, refusing import")
+    staking = exported["app_state"]["staking"]
+    history, = staking["consensus_key_rotation_history"]
+    assert history["old_consensus_address"] == start["address"]
+    assert staking["validators"][0]["operator_address"] == operator
+    assert history["validator_address"] == operator
+    # Keep the replacement key's signer state across the export and import.
+    data = home / "data"
+    original = home / "original-data"
+    data.rename(original)
+    data.mkdir()
+    shutil.copyfile(original / "priv_validator_state.json", data / "priv_validator_state.json")
+    shutil.copyfile(snapshot, home / "config/genesis.json")
+    with node(binary) as wait:
+        restored = int(exported["initial_height"]) + 1
+        wait(lambda: request(f"block?height={restored}"))
+        check_vote(restored, current)
+        assert signing()["address"] == end["address"]
+        broadcast(binary, wait, "staking", "rotate-cons-pub-key", retry,
+                  expected_error="max consensus pubkey rotations")
+    if args.evidence:
+        args.evidence.mkdir(parents=True, exist_ok=False)
+        for block in raw:
+            response = dict(jsonrpc="2.0", id=1, result=block)
+            (args.evidence / f'{block["height"]}.json').write_text(json.dumps(response, indent=2))
+    print(json.dumps(dict(operator=operator, old=previous, new=current, power=power, fee=fee,
+                          schedule=submitted, activation=activation, before=start, after=end)))

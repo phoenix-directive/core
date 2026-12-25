@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"cosmossdk.io/client/v2/autocli"
@@ -11,7 +10,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"cosmossdk.io/log"
+	"cosmossdk.io/log/v2"
 	rosettaCmd "cosmossdk.io/tools/rosetta/cmd"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 	tmcli "github.com/cometbft/cometbft/libs/cli"
@@ -44,6 +43,7 @@ import (
 	wasm "github.com/CosmWasm/wasmd/x/wasm"
 	terraapp "github.com/terra-money/core/v2/app"
 	"github.com/terra-money/core/v2/app/params"
+	liquidstakingcli "github.com/terra-money/core/v2/x/liquidstaking/client/cli"
 )
 
 // NewRootCmd creates a new root command for terrad.
@@ -213,6 +213,7 @@ func queryCommand() *cobra.Command {
 	}
 
 	cmd.AddCommand(
+		liquidstakingcli.NewQueryCmd(),
 		rpc.ValidatorCommand(),
 		rpc.WaitTxCmd(),
 		server.QueryBlockCmd(),
@@ -237,6 +238,7 @@ func txCommand() *cobra.Command {
 	}
 
 	cmd.AddCommand(
+		liquidstakingcli.NewTxCmd(),
 		authcmd.GetSignCommand(),
 		authcmd.GetSignBatchCommand(),
 		authcmd.GetMultiSignCommand(),
@@ -261,7 +263,7 @@ type appCreator struct {
 }
 
 // newApp is an AppCreator
-func (a appCreator) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, appOpts servertypes.AppOptions) servertypes.Application {
+func (a appCreator) newApp(logger log.Logger, db dbm.DB, appOpts servertypes.AppOptions) servertypes.Application {
 
 	baseappOptions := server.DefaultBaseappOptions(appOpts)
 
@@ -278,7 +280,7 @@ func (a appCreator) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, a
 	return terraapp.NewTerraApp(
 		logger,
 		db,
-		traceStore,
+		nil,
 		true,
 		skipUpgradeHeights,
 		cast.ToString(appOpts.Get(flags.FlagHome)),
@@ -293,7 +295,6 @@ func (a appCreator) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, a
 func (a appCreator) appExport(
 	logger log.Logger,
 	db dbm.DB,
-	traceStore io.Writer,
 	height int64,
 	forZeroHeight bool,
 	jailAllowedAddrs []string,
@@ -311,13 +312,13 @@ func (a appCreator) appExport(
 
 	var terraApp *terraapp.TerraApp
 	if height != -1 {
-		terraApp = terraapp.NewTerraApp(logger, db, traceStore, false, map[int64]bool{}, homePath, cast.ToUint(appOpts.Get(server.FlagInvCheckPeriod)), a.encodingConfig, appOpts, wasmtypes.DefaultNodeConfig())
+		terraApp = terraapp.NewTerraApp(logger, db, nil, false, map[int64]bool{}, homePath, cast.ToUint(appOpts.Get(server.FlagInvCheckPeriod)), a.encodingConfig, appOpts, wasmtypes.DefaultNodeConfig())
 
 		if err := terraApp.LoadHeight(height); err != nil {
 			return servertypes.ExportedApp{}, err
 		}
 	} else {
-		terraApp = terraapp.NewTerraApp(logger, db, traceStore, true, map[int64]bool{}, homePath, cast.ToUint(appOpts.Get(server.FlagInvCheckPeriod)), a.encodingConfig, appOpts, wasmtypes.DefaultNodeConfig())
+		terraApp = terraapp.NewTerraApp(logger, db, nil, true, map[int64]bool{}, homePath, cast.ToUint(appOpts.Get(server.FlagInvCheckPeriod)), a.encodingConfig, appOpts, wasmtypes.DefaultNodeConfig())
 	}
 
 	return terraApp.ExportAppStateAndValidators(forZeroHeight, jailAllowedAddrs, modulesToExport)

@@ -1,0 +1,752 @@
+--- a/client/cli/query.go
++++ b/client/cli/query.go
+@@ -11,8 +11,8 @@
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 	"github.com/cosmos/cosmos-sdk/version"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ // GetCmdIncentivizedPacket returns the unrelayed incentivized packet for a given packetID
+--- a/client/cli/tx.go
++++ b/client/cli/tx.go
+@@ -13,8 +13,8 @@
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 	"github.com/cosmos/cosmos-sdk/version"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ const (
+--- a/ibc_middleware.go
++++ b/ibc_middleware.go
+@@ -7,19 +7,17 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/keeper"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+-	"github.com/cosmos/ibc-go/v8/modules/core/exported"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/keeper"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
++	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+ var (
+ 	_ porttypes.Middleware            = (*IBCMiddleware)(nil)
+ 	_ porttypes.PacketDataUnmarshaler = (*IBCMiddleware)(nil)
+-	_ porttypes.UpgradableModule      = (*IBCMiddleware)(nil)
+ )
+ 
+ // IBCMiddleware implements the ICS26 callbacks for the fee middleware given the
+@@ -30,8 +28,8 @@
+ }
+ 
+ // NewIBCMiddleware creates a new IBCMiddlware given the keeper and underlying application
+-func NewIBCMiddleware(app porttypes.IBCModule, k keeper.Keeper) IBCMiddleware {
+-	return IBCMiddleware{
++func NewIBCMiddleware(app porttypes.IBCModule, k keeper.Keeper) *IBCMiddleware {
++	return &IBCMiddleware{
+ 		app:    app,
+ 		keeper: k,
+ 	}
+@@ -44,7 +42,6 @@
+ 	connectionHops []string,
+ 	portID string,
+ 	channelID string,
+-	chanCap *capabilitytypes.Capability,
+ 	counterparty channeltypes.Counterparty,
+ 	version string,
+ ) (string, error) {
+@@ -63,7 +60,7 @@
+ 			// lower down in the stack. Thus, if it is not a fee version we pass the entire version string onto the underlying
+ 			// application.
+ 			return im.app.OnChanOpenInit(ctx, order, connectionHops, portID, channelID,
+-				chanCap, counterparty, version)
++				counterparty, version)
+ 		}
+ 		versionMetadata = metadata
+ 	}
+@@ -72,7 +69,7 @@
+ 		return "", errorsmod.Wrapf(types.ErrInvalidVersion, "expected %s, got %s", types.Version, versionMetadata.FeeVersion)
+ 	}
+ 
+-	appVersion, err := im.app.OnChanOpenInit(ctx, order, connectionHops, portID, channelID, chanCap, counterparty, versionMetadata.AppVersion)
++	appVersion, err := im.app.OnChanOpenInit(ctx, order, connectionHops, portID, channelID, counterparty, versionMetadata.AppVersion)
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -98,7 +95,6 @@
+ 	connectionHops []string,
+ 	portID,
+ 	channelID string,
+-	chanCap *capabilitytypes.Capability,
+ 	counterparty channeltypes.Counterparty,
+ 	counterpartyVersion string,
+ ) (string, error) {
+@@ -107,7 +103,7 @@
+ 		// Since it is valid for fee version to not be specified, the above middleware version may be for a middleware
+ 		// lower down in the stack. Thus, if it is not a fee version we pass the entire version string onto the underlying
+ 		// application.
+-		return im.app.OnChanOpenTry(ctx, order, connectionHops, portID, channelID, chanCap, counterparty, counterpartyVersion)
++		return im.app.OnChanOpenTry(ctx, order, connectionHops, portID, channelID, counterparty, counterpartyVersion)
+ 	}
+ 
+ 	if versionMetadata.FeeVersion != types.Version {
+@@ -117,7 +113,7 @@
+ 	im.keeper.SetFeeEnabled(ctx, portID, channelID)
+ 
+ 	// call underlying app's OnChanOpenTry callback with the app versions
+-	appVersion, err := im.app.OnChanOpenTry(ctx, order, connectionHops, portID, channelID, chanCap, counterparty, versionMetadata.AppVersion)
++	appVersion, err := im.app.OnChanOpenTry(ctx, order, connectionHops, portID, channelID, counterparty, versionMetadata.AppVersion)
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -216,14 +212,21 @@
+ // If fees are not enabled, this callback will default to the ibc-core packet callback
+ func (im IBCMiddleware) OnRecvPacket(
+ 	ctx sdk.Context,
++	channelVersion string,
+ 	packet channeltypes.Packet,
+ 	relayer sdk.AccAddress,
+ ) exported.Acknowledgement {
+ 	if !im.keeper.IsFeeEnabled(ctx, packet.DestinationPort, packet.DestinationChannel) {
+-		return im.app.OnRecvPacket(ctx, packet, relayer)
+-	}
+-
+-	ack := im.app.OnRecvPacket(ctx, packet, relayer)
++		return im.app.OnRecvPacket(ctx, channelVersion, packet, relayer)
++	}
++
++	metadata, err := types.MetadataFromVersion(channelVersion)
++	if err != nil {
++		return channeltypes.NewErrorAcknowledgement(err)
++	}
++	channelVersion = metadata.AppVersion
++
++	ack := im.app.OnRecvPacket(ctx, channelVersion, packet, relayer)
+ 
+ 	// in case of async aknowledgement (ack == nil) store the relayer address for use later during async WriteAcknowledgement
+ 	if ack == nil {
+@@ -241,13 +244,20 @@
+ // If fees are not enabled, this callback will default to the ibc-core packet callback
+ func (im IBCMiddleware) OnAcknowledgementPacket(
+ 	ctx sdk.Context,
++	channelVersion string,
+ 	packet channeltypes.Packet,
+ 	acknowledgement []byte,
+ 	relayer sdk.AccAddress,
+ ) error {
+ 	if !im.keeper.IsFeeEnabled(ctx, packet.SourcePort, packet.SourceChannel) {
+-		return im.app.OnAcknowledgementPacket(ctx, packet, acknowledgement, relayer)
+-	}
++		return im.app.OnAcknowledgementPacket(ctx, channelVersion, packet, acknowledgement, relayer)
++	}
++
++	metadata, err := types.MetadataFromVersion(channelVersion)
++	if err != nil {
++		return err
++	}
++	channelVersion = metadata.AppVersion
+ 
+ 	var ack types.IncentivizedAcknowledgement
+ 	if err := types.ModuleCdc.UnmarshalJSON(acknowledgement, &ack); err != nil {
+@@ -263,14 +273,14 @@
+ 		// for fee enabled channels
+ 		//
+ 		// Please see ADR 004 for more information.
+-		return im.app.OnAcknowledgementPacket(ctx, packet, ack.AppAcknowledgement, relayer)
++		return im.app.OnAcknowledgementPacket(ctx, channelVersion, packet, ack.AppAcknowledgement, relayer)
+ 	}
+ 
+ 	packetID := channeltypes.NewPacketID(packet.SourcePort, packet.SourceChannel, packet.Sequence)
+ 	feesInEscrow, found := im.keeper.GetFeesInEscrow(ctx, packetID)
+ 	if !found {
+ 		// call underlying callback
+-		return im.app.OnAcknowledgementPacket(ctx, packet, ack.AppAcknowledgement, relayer)
++		return im.app.OnAcknowledgementPacket(ctx, channelVersion, packet, ack.AppAcknowledgement, relayer)
+ 	}
+ 
+ 	payee, found := im.keeper.GetPayeeAddress(ctx, relayer.String(), packet.SourceChannel)
+@@ -286,13 +296,14 @@
+ 	im.keeper.DistributePacketFeesOnAcknowledgement(ctx, ack.ForwardRelayerAddress, payeeAddr, feesInEscrow.PacketFees, packetID)
+ 
+ 	// call underlying callback
+-	return im.app.OnAcknowledgementPacket(ctx, packet, ack.AppAcknowledgement, relayer)
++	return im.app.OnAcknowledgementPacket(ctx, channelVersion, packet, ack.AppAcknowledgement, relayer)
+ }
+ 
+ // OnTimeoutPacket implements the IBCMiddleware interface
+ // If fees are not enabled, this callback will default to the ibc-core packet callback
+ func (im IBCMiddleware) OnTimeoutPacket(
+ 	ctx sdk.Context,
++	channelVersion string,
+ 	packet channeltypes.Packet,
+ 	relayer sdk.AccAddress,
+ ) error {
+@@ -301,15 +312,24 @@
+ 	// the fee keeper will be unlocked after manual intervention
+ 	//
+ 	// Please see ADR 004 for more information.
+-	if !im.keeper.IsFeeEnabled(ctx, packet.SourcePort, packet.SourceChannel) || im.keeper.IsLocked(ctx) {
+-		return im.app.OnTimeoutPacket(ctx, packet, relayer)
++	if !im.keeper.IsFeeEnabled(ctx, packet.SourcePort, packet.SourceChannel) {
++		return im.app.OnTimeoutPacket(ctx, channelVersion, packet, relayer)
++	}
++
++	metadata, err := types.MetadataFromVersion(channelVersion)
++	if err != nil {
++		return err
++	}
++	channelVersion = metadata.AppVersion
++	if im.keeper.IsLocked(ctx) {
++		return im.app.OnTimeoutPacket(ctx, channelVersion, packet, relayer)
+ 	}
+ 
+ 	packetID := channeltypes.NewPacketID(packet.SourcePort, packet.SourceChannel, packet.Sequence)
+ 	feesInEscrow, found := im.keeper.GetFeesInEscrow(ctx, packetID)
+ 	if !found {
+ 		// call underlying callback
+-		return im.app.OnTimeoutPacket(ctx, packet, relayer)
++		return im.app.OnTimeoutPacket(ctx, channelVersion, packet, relayer)
+ 	}
+ 
+ 	payee, found := im.keeper.GetPayeeAddress(ctx, relayer.String(), packet.SourceChannel)
+@@ -325,143 +345,28 @@
+ 	im.keeper.DistributePacketFeesOnTimeout(ctx, payeeAddr, feesInEscrow.PacketFees, packetID)
+ 
+ 	// call underlying callback
+-	return im.app.OnTimeoutPacket(ctx, packet, relayer)
+-}
+-
+-// OnChanUpgradeInit implements the IBCModule interface
+-func (im IBCMiddleware) OnChanUpgradeInit(
+-	ctx sdk.Context,
+-	portID string,
+-	channelID string,
+-	proposedOrder channeltypes.Order,
+-	proposedConnectionHops []string,
+-	proposedVersion string,
+-) (string, error) {
+-	cbs, ok := im.app.(porttypes.UpgradableModule)
+-	if !ok {
+-		return "", errorsmod.Wrap(porttypes.ErrInvalidRoute, "upgrade route not found to module in application callstack")
+-	}
+-
+-	versionMetadata, err := types.MetadataFromVersion(proposedVersion)
+-	if err != nil {
+-		// since it is valid for fee version to not be specified, the upgrade version may be for a middleware
+-		// or application further down in the stack. Thus, passthrough to next middleware or application in callstack.
+-		return cbs.OnChanUpgradeInit(ctx, portID, channelID, proposedOrder, proposedConnectionHops, proposedVersion)
+-	}
+-
+-	if versionMetadata.FeeVersion != types.Version {
+-		return "", errorsmod.Wrapf(types.ErrInvalidVersion, "expected %s, got %s", types.Version, versionMetadata.FeeVersion)
+-	}
+-
+-	appVersion, err := cbs.OnChanUpgradeInit(ctx, portID, channelID, proposedOrder, proposedConnectionHops, versionMetadata.AppVersion)
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	versionMetadata.AppVersion = appVersion
+-	versionBz, err := types.ModuleCdc.MarshalJSON(&versionMetadata)
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	return string(versionBz), nil
+-}
+-
+-// OnChanUpgradeTry implement s the IBCModule interface
+-func (im IBCMiddleware) OnChanUpgradeTry(ctx sdk.Context, portID, channelID string, proposedOrder channeltypes.Order, proposedConnectionHops []string, counterpartyVersion string) (string, error) {
+-	cbs, ok := im.app.(porttypes.UpgradableModule)
+-	if !ok {
+-		return "", errorsmod.Wrap(porttypes.ErrInvalidRoute, "upgrade route not found to module in application callstack")
+-	}
+-
+-	versionMetadata, err := types.MetadataFromVersion(counterpartyVersion)
+-	if err != nil {
+-		// since it is valid for fee version to not be specified, the counterparty upgrade version may be for a middleware
+-		// or application further down in the stack. Thus, passthrough to next middleware or application in callstack.
+-		return cbs.OnChanUpgradeTry(ctx, portID, channelID, proposedOrder, proposedConnectionHops, counterpartyVersion)
+-	}
+-
+-	if versionMetadata.FeeVersion != types.Version {
+-		return "", errorsmod.Wrapf(types.ErrInvalidVersion, "expected %s, got %s", types.Version, versionMetadata.FeeVersion)
+-	}
+-
+-	appVersion, err := cbs.OnChanUpgradeTry(ctx, portID, channelID, proposedOrder, proposedConnectionHops, versionMetadata.AppVersion)
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	versionMetadata.AppVersion = appVersion
+-	versionBz, err := types.ModuleCdc.MarshalJSON(&versionMetadata)
+-	if err != nil {
+-		return "", err
+-	}
+-
+-	return string(versionBz), nil
+-}
+-
+-// OnChanUpgradeAck implements the IBCModule interface
+-func (im IBCMiddleware) OnChanUpgradeAck(ctx sdk.Context, portID, channelID, counterpartyVersion string) error {
+-	cbs, ok := im.app.(porttypes.UpgradableModule)
+-	if !ok {
+-		return errorsmod.Wrap(porttypes.ErrInvalidRoute, "upgrade route not found to module in application callstack")
+-	}
+-
+-	versionMetadata, err := types.MetadataFromVersion(counterpartyVersion)
+-	if err != nil {
+-		// since it is valid for fee version to not be specified, the counterparty upgrade version may be for a middleware
+-		// or application further down in the stack. Thus, passthrough to next middleware or application in callstack.
+-		return cbs.OnChanUpgradeAck(ctx, portID, channelID, counterpartyVersion)
+-	}
+-
+-	if versionMetadata.FeeVersion != types.Version {
+-		return errorsmod.Wrapf(types.ErrInvalidVersion, "expected counterparty fee version: %s, got: %s", types.Version, versionMetadata.FeeVersion)
+-	}
+-
+-	// call underlying app's OnChanUpgradeAck callback with the counterparty app version.
+-	return cbs.OnChanUpgradeAck(ctx, portID, channelID, versionMetadata.AppVersion)
+-}
+-
+-// OnChanUpgradeOpen implements the IBCModule interface
+-func (im IBCMiddleware) OnChanUpgradeOpen(ctx sdk.Context, portID, channelID string, proposedOrder channeltypes.Order, proposedConnectionHops []string, proposedVersion string) {
+-	cbs, ok := im.app.(porttypes.UpgradableModule)
+-	if !ok {
+-		panic(errorsmod.Wrap(porttypes.ErrInvalidRoute, "upgrade route not found to module in application callstack"))
+-	}
+-
+-	versionMetadata, err := types.MetadataFromVersion(proposedVersion)
+-	if err != nil {
+-		// set fee disabled and passthrough to the next middleware or application in callstack.
+-		im.keeper.DeleteFeeEnabled(ctx, portID, channelID)
+-		cbs.OnChanUpgradeOpen(ctx, portID, channelID, proposedOrder, proposedConnectionHops, proposedVersion)
+-		return
+-	}
+-
+-	// set fee enabled and passthrough to the next middleware of application in callstack.
+-	im.keeper.SetFeeEnabled(ctx, portID, channelID)
+-	cbs.OnChanUpgradeOpen(ctx, portID, channelID, proposedOrder, proposedConnectionHops, versionMetadata.AppVersion)
++	return im.app.OnTimeoutPacket(ctx, channelVersion, packet, relayer)
+ }
+ 
+ // SendPacket implements the ICS4 Wrapper interface
+ func (im IBCMiddleware) SendPacket(
+ 	ctx sdk.Context,
+-	chanCap *capabilitytypes.Capability,
+ 	sourcePort string,
+ 	sourceChannel string,
+ 	timeoutHeight clienttypes.Height,
+ 	timeoutTimestamp uint64,
+ 	data []byte,
+ ) (uint64, error) {
+-	return im.keeper.SendPacket(ctx, chanCap, sourcePort, sourceChannel, timeoutHeight, timeoutTimestamp, data)
++	return im.keeper.SendPacket(ctx, sourcePort, sourceChannel, timeoutHeight, timeoutTimestamp, data)
+ }
+ 
+ // WriteAcknowledgement implements the ICS4 Wrapper interface
+ func (im IBCMiddleware) WriteAcknowledgement(
+ 	ctx sdk.Context,
+-	chanCap *capabilitytypes.Capability,
+ 	packet exported.PacketI,
+ 	ack exported.Acknowledgement,
+ ) error {
+-	return im.keeper.WriteAcknowledgement(ctx, chanCap, packet, ack)
++	return im.keeper.WriteAcknowledgement(ctx, packet, ack)
+ }
+ 
+ // GetAppVersion returns the application version of the underlying application
+@@ -472,11 +377,24 @@
+ // UnmarshalPacketData attempts to use the underlying app to unmarshal the packet data.
+ // If the underlying app does not support the PacketDataUnmarshaler interface, an error is returned.
+ // This function implements the optional PacketDataUnmarshaler interface required for ADR 008 support.
+-func (im IBCMiddleware) UnmarshalPacketData(bz []byte) (interface{}, error) {
++func (im IBCMiddleware) UnmarshalPacketData(ctx sdk.Context, portID, channelID string, bz []byte) (any, string, error) {
+ 	unmarshaler, ok := im.app.(porttypes.PacketDataUnmarshaler)
+ 	if !ok {
+-		return nil, errorsmod.Wrapf(types.ErrUnsupportedAction, "underlying app does not implement %T", (*porttypes.PacketDataUnmarshaler)(nil))
+-	}
+-
+-	return unmarshaler.UnmarshalPacketData(bz)
+-}
++		return nil, "", errorsmod.Wrapf(types.ErrUnsupportedAction, "underlying app does not implement %T", (*porttypes.PacketDataUnmarshaler)(nil))
++	}
++
++	return unmarshaler.UnmarshalPacketData(ctx, portID, channelID, bz)
++}
++
++func (im *IBCMiddleware) SetICS4Wrapper(wrapper porttypes.ICS4Wrapper) {
++	if wrapper == nil {
++		panic("nil ICS4 wrapper")
++	}
++	im.keeper.WithICS4Wrapper(wrapper)
++}
++func (im *IBCMiddleware) SetUnderlyingApplication(app porttypes.IBCModule) {
++	if im.app != nil || app == nil {
++		panic("invalid fee middleware stack")
++	}
++	im.app = app
++}
+--- a/keeper/escrow.go
++++ b/keeper/escrow.go
+@@ -8,8 +8,8 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ // escrowPacketFee sends the packet fee to the 29-fee module account to hold in escrow
+--- a/keeper/events.go
++++ b/keeper/events.go
+@@ -5,8 +5,8 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ // emitIncentivizedPacketEvent emits an event containing information on the total amount of fees incentivizing
+--- a/keeper/genesis.go
++++ b/keeper/genesis.go
+@@ -3,7 +3,7 @@
+ import (
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
+ )
+ 
+ // InitGenesis initializes the fee middleware application state from a provided genesis state
+--- a/keeper/grpc_query.go
++++ b/keeper/grpc_query.go
+@@ -7,12 +7,12 @@
+ 	"google.golang.org/grpc/status"
+ 
+ 	errorsmod "cosmossdk.io/errors"
+-	"cosmossdk.io/store/prefix"
++	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 	"github.com/cosmos/cosmos-sdk/types/query"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
+ )
+ 
+ var _ types.QueryServer = (*Keeper)(nil)
+--- a/keeper/keeper.go
++++ b/keeper/keeper.go
+@@ -1,25 +1,19 @@
+ package keeper
+ 
+ import (
+-	"cosmossdk.io/log"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
++	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+-// Middleware must implement types.ChannelKeeper and types.PortKeeper expected interfaces
+-// so that it can wrap IBC channel and port logic for underlying application.
+-var (
+-	_ types.ChannelKeeper = (*Keeper)(nil)
+-	_ types.PortKeeper    = (*Keeper)(nil)
+-)
++var _ types.ChannelKeeper = (*Keeper)(nil)
+ 
+ // Keeper defines the IBC fungible transfer keeper
+ type Keeper struct {
+@@ -29,22 +23,21 @@
+ 	authKeeper    types.AccountKeeper
+ 	ics4Wrapper   porttypes.ICS4Wrapper
+ 	channelKeeper types.ChannelKeeper
+-	portKeeper    types.PortKeeper
+-	bankKeeper    types.BankKeeper
++
++	bankKeeper types.BankKeeper
+ }
+ 
+ // NewKeeper creates a new 29-fee Keeper instance
+ func NewKeeper(
+ 	cdc codec.BinaryCodec, key storetypes.StoreKey,
+ 	ics4Wrapper porttypes.ICS4Wrapper, channelKeeper types.ChannelKeeper,
+-	portKeeper types.PortKeeper, authKeeper types.AccountKeeper, bankKeeper types.BankKeeper,
++	authKeeper types.AccountKeeper, bankKeeper types.BankKeeper,
+ ) Keeper {
+ 	return Keeper{
+ 		cdc:           cdc,
+ 		storeKey:      key,
+ 		ics4Wrapper:   ics4Wrapper,
+ 		channelKeeper: channelKeeper,
+-		portKeeper:    portKeeper,
+ 		authKeeper:    authKeeper,
+ 		bankKeeper:    bankKeeper,
+ 	}
+@@ -60,12 +53,6 @@
+ // Logger returns a module-specific logger.
+ func (Keeper) Logger(ctx sdk.Context) log.Logger {
+ 	return ctx.Logger().With("module", "x/"+ibcexported.ModuleName+"-"+types.ModuleName)
+-}
+-
+-// BindPort defines a wrapper function for the port Keeper's function in
+-// order to expose it to module's InitGenesis function
+-func (k Keeper) BindPort(ctx sdk.Context, portID string) *capabilitytypes.Capability {
+-	return k.portKeeper.BindPort(ctx, portID)
+ }
+ 
+ // GetChannel wraps IBC ChannelKeeper's GetChannel function
+--- a/keeper/migrations.go
++++ b/keeper/migrations.go
+@@ -1,11 +1,11 @@
+ package keeper
+ 
+ import (
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
+ )
+ 
+ // Migrator is a struct for handling in-place store migrations.
+--- a/keeper/msg_server.go
++++ b/keeper/msg_server.go
+@@ -7,9 +7,9 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+ )
+ 
+ var _ types.MsgServer = (*Keeper)(nil)
+--- a/keeper/relay.go
++++ b/keeper/relay.go
+@@ -7,32 +7,30 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
+-	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
++	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+ // SendPacket wraps the ICS4Wrapper SendPacket function
+ func (k Keeper) SendPacket(
+ 	ctx sdk.Context,
+-	chanCap *capabilitytypes.Capability,
+ 	sourcePort string,
+ 	sourceChannel string,
+ 	timeoutHeight clienttypes.Height,
+ 	timeoutTimestamp uint64,
+ 	data []byte,
+ ) (uint64, error) {
+-	return k.ics4Wrapper.SendPacket(ctx, chanCap, sourcePort, sourceChannel, timeoutHeight, timeoutTimestamp, data)
++	return k.ics4Wrapper.SendPacket(ctx, sourcePort, sourceChannel, timeoutHeight, timeoutTimestamp, data)
+ }
+ 
+ // WriteAcknowledgement wraps IBC ChannelKeeper's WriteAcknowledgement function
+ // ICS29 WriteAcknowledgement is used for asynchronous acknowledgements
+-func (k Keeper) WriteAcknowledgement(ctx sdk.Context, chanCap *capabilitytypes.Capability, packet ibcexported.PacketI, acknowledgement ibcexported.Acknowledgement) error {
++func (k Keeper) WriteAcknowledgement(ctx sdk.Context, packet ibcexported.PacketI, acknowledgement ibcexported.Acknowledgement) error {
+ 	if !k.IsFeeEnabled(ctx, packet.GetDestPort(), packet.GetDestChannel()) {
+ 		// ics4Wrapper may be core IBC or higher-level middleware
+-		return k.ics4Wrapper.WriteAcknowledgement(ctx, chanCap, packet, acknowledgement)
++		return k.ics4Wrapper.WriteAcknowledgement(ctx, packet, acknowledgement)
+ 	}
+ 
+ 	packetID := channeltypes.NewPacketID(packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence())
+@@ -52,7 +50,7 @@
+ 	k.DeleteForwardRelayerAddress(ctx, packetID)
+ 
+ 	// ics4Wrapper may be core IBC or higher-level middleware
+-	return k.ics4Wrapper.WriteAcknowledgement(ctx, chanCap, packet, ack)
++	return k.ics4Wrapper.WriteAcknowledgement(ctx, packet, ack)
+ }
+ 
+ // GetAppVersion returns the underlying application version.
+--- a/module.go
++++ b/module.go
+@@ -17,9 +17,9 @@
+ 	"github.com/cosmos/cosmos-sdk/types/module"
+ 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/client/cli"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/keeper"
+-	"github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/client/cli"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/keeper"
++	"github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
+ )
+ 
+ var (
+--- a/types/expected_keepers.go
++++ b/types/expected_keepers.go
+@@ -5,8 +5,7 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ // AccountKeeper defines the contract required for account APIs.
+@@ -22,11 +21,6 @@
+ 	GetNextSequenceSend(ctx sdk.Context, portID, channelID string) (uint64, bool)
+ }
+ 
+-// PortKeeper defines the expected IBC port keeper
+-type PortKeeper interface {
+-	BindPort(ctx sdk.Context, portID string) *capabilitytypes.Capability
+-}
+-
+ // BankKeeper defines the expected bank keeper
+ type BankKeeper interface {
+ 	HasBalance(ctx context.Context, addr sdk.AccAddress, amt sdk.Coin) bool
+--- a/types/fee.go
++++ b/types/fee.go
+@@ -7,8 +7,8 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+ )
+ 
+ // NewPacketFee creates and returns a new PacketFee struct including the incentivization fees, refund address and relayers
+--- a/types/fee.pb.go
++++ b/types/fee.pb.go
+@@ -11,7 +11,7 @@
+ 	_ "github.com/cosmos/cosmos-sdk/types/tx/amino"
+ 	_ "github.com/cosmos/gogoproto/gogoproto"
+ 	proto "github.com/cosmos/gogoproto/proto"
+-	types1 "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	types1 "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ 	io "io"
+ 	math "math"
+ 	math_bits "math/bits"
+--- a/types/genesis.go
++++ b/types/genesis.go
+@@ -7,8 +7,8 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+-	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
++	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
++	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+ )
+ 
+ // NewGenesisState creates a 29-fee GenesisState instance.
+--- a/types/genesis.pb.go
++++ b/types/genesis.pb.go
+@@ -7,7 +7,7 @@
+ 	fmt "fmt"
+ 	_ "github.com/cosmos/gogoproto/gogoproto"
+ 	proto "github.com/cosmos/gogoproto/proto"
+-	types "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	types "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ 	io "io"
+ 	math "math"
+ 	math_bits "math/bits"
+--- a/types/keys.go
++++ b/types/keys.go
+@@ -7,8 +7,8 @@
+ 
+ 	errorsmod "cosmossdk.io/errors"
+ 
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+ )
+ 
+ const (
+--- a/types/msgs.go
++++ b/types/msgs.go
+@@ -7,9 +7,9 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+-	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
++	ibcerrors "github.com/cosmos/ibc-go/v11/modules/core/errors"
+ )
+ 
+ const MaximumCounterpartyPayeeLength = 2048 // maximum length of the counterparty payee in bytes (value chosen arbitrarily)
+--- a/types/query.pb.go
++++ b/types/query.pb.go
+@@ -12,7 +12,7 @@
+ 	_ "github.com/cosmos/gogoproto/gogoproto"
+ 	grpc1 "github.com/cosmos/gogoproto/grpc"
+ 	proto "github.com/cosmos/gogoproto/proto"
+-	types "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	types "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ 	_ "google.golang.org/genproto/googleapis/api/annotations"
+ 	grpc "google.golang.org/grpc"
+ 	codes "google.golang.org/grpc/codes"
+--- a/types/tx.pb.go
++++ b/types/tx.pb.go
+@@ -11,7 +11,7 @@
+ 	_ "github.com/cosmos/gogoproto/gogoproto"
+ 	grpc1 "github.com/cosmos/gogoproto/grpc"
+ 	proto "github.com/cosmos/gogoproto/proto"
+-	types "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	types "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ 	grpc "google.golang.org/grpc"
+ 	codes "google.golang.org/grpc/codes"
+ 	status "google.golang.org/grpc/status"

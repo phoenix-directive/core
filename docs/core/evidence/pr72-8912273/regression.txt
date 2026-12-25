@@ -1,0 +1,38 @@
+=== RUN   TestIBCClientRoutes
+--- PASS: TestIBCClientRoutes (0.06s)
+=== RUN   TestSoloMachineClientCreation
+--- PASS: TestSoloMachineClientCreation (0.03s)
+=== RUN   TestLegacyQueries
+--- PASS: TestLegacyQueries (0.03s)
+=== RUN   TestVestingDonationSettlesDustDelegation
+--- PASS: TestVestingDonationSettlesDustDelegation (0.03s)
+=== RUN   TestVestingDonationBoundsStakingReads
+--- PASS: TestVestingDonationBoundsStakingReads (0.03s)
+PASS
+ok  	github.com/terra-money/core/v2/app/keepers	1.294s
+=== RUN   TestPhoenixAccountNumbers
+--- PASS: TestPhoenixAccountNumbers (0.05s)
+=== RUN   TestPhoenixCounterPreflight
+--- PASS: TestPhoenixCounterPreflight (0.03s)
+=== RUN   TestPhoenixGenesisCounter
+--- PASS: TestPhoenixGenesisCounter (0.03s)
+=== RUN   TestPhoenixExhaustedCounterRoundTrip
+--- PASS: TestPhoenixExhaustedCounterRoundTrip (0.04s)
+PASS
+ok  	github.com/terra-money/core/v2/app/upgrades/v2.23	1.145s
+=== RUN   TestCommittedRateRecoversOnFollowingBlock
+--- PASS: TestCommittedRateRecoversOnFollowingBlock (0.04s)
+=== RUN   TestExchangeRateLifecycle
+--- PASS: TestExchangeRateLifecycle (0.12s)
+=== RUN   TestExchangeRateAfterMovement
+--- PASS: TestExchangeRateAfterMovement (0.03s)
+=== RUN   TestExchangeRateGas
+=== RUN   TestExchangeRateGas/0
+=== RUN   TestExchangeRateGas/1
+=== RUN   TestExchangeRateGas/4
+=== RUN   TestExchangeRateGas/8
+=== RUN   TestExchangeRateGas/16
+=== RUN   TestExchangeRateGas/32
+--- PASS: TestExchangeRateGas (0.71s)
+PASS
+ok  	github.com/terra-money/core/v2/x/liquidstaking/keeper	1.906s

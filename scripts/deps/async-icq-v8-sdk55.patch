@@ -1,0 +1,335 @@
+--- a/ibc_module.go
++++ b/ibc_module.go
+@@ -11,19 +11,18 @@
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
++	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
++	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+ // IBCModule implements the ICS26 interface for interchain query host chains
+ type IBCModule struct {
+-	keeper keeper.Keeper
++	keeper *keeper.Keeper
+ }
+ 
+ // NewIBCModule creates a new IBCModule given the associated keeper
+-func NewIBCModule(k keeper.Keeper) IBCModule {
++func NewIBCModule(k *keeper.Keeper) IBCModule {
+ 	return IBCModule{
+ 		keeper: k,
+ 	}
+@@ -36,7 +35,6 @@
+ 	_ []string,
+ 	portID string,
+ 	channelID string,
+-	chanCap *capabilitytypes.Capability,
+ 	_ channeltypes.Counterparty,
+ 	version string,
+ ) (string, error) {
+@@ -44,7 +42,7 @@
+ 		return "", types.ErrHostDisabled
+ 	}
+ 
+-	if err := ValidateICQChannelParams(ctx, im.keeper, order, portID, channelID); err != nil {
++	if err := ValidateICQChannelParams(ctx, *im.keeper, order, portID, channelID); err != nil {
+ 		return "", err
+ 	}
+ 
+@@ -56,8 +54,7 @@
+ 		return "", errors.Wrapf(types.ErrInvalidVersion, "got %s, expected %s", version, types.Version)
+ 	}
+ 
+-	// Claim channel capability passed back by IBC module
+-	if err := im.keeper.ClaimCapability(ctx, chanCap, host.ChannelCapabilityPath(portID, channelID)); err != nil {
++	if err := im.keeper.BindChannel(ctx, portID, channelID); err != nil {
+ 		return "", err
+ 	}
+ 
+@@ -89,7 +86,6 @@
+ 	_ []string,
+ 	portID,
+ 	channelID string,
+-	chanCap *capabilitytypes.Capability,
+ 	_ channeltypes.Counterparty,
+ 	counterpartyVersion string,
+ ) (string, error) {
+@@ -97,7 +93,7 @@
+ 		return "", types.ErrHostDisabled
+ 	}
+ 
+-	if err := ValidateICQChannelParams(ctx, im.keeper, order, portID, channelID); err != nil {
++	if err := ValidateICQChannelParams(ctx, *im.keeper, order, portID, channelID); err != nil {
+ 		return "", err
+ 	}
+ 
+@@ -105,15 +101,8 @@
+ 		return "", errors.Wrapf(types.ErrInvalidVersion, "got %s, expected %s", counterpartyVersion, types.Version)
+ 	}
+ 
+-	// Module may have already claimed capability in OnChanOpenInit in the case of crossing hellos
+-	// (ie chainA and chainB both call ChanOpenInit before one of them calls ChanOpenTry)
+-	// If module can already authenticate the capability then module already owns it so we don't need to claim
+-	// Otherwise, module does not have channel capability and we must claim it from IBC
+-	if !im.keeper.AuthenticateCapability(ctx, chanCap, host.ChannelCapabilityPath(portID, channelID)) {
+-		// Only claim channel capability passed back by IBC module if we do not already own it
+-		if err := im.keeper.ClaimCapability(ctx, chanCap, host.ChannelCapabilityPath(portID, channelID)); err != nil {
+-			return "", err
+-		}
++	if err := im.keeper.BindChannel(ctx, portID, channelID); err != nil {
++		return "", err
+ 	}
+ 
+ 	return types.Version, nil
+@@ -171,6 +160,7 @@
+ // OnRecvPacket implements the IBCModule interface
+ func (im IBCModule) OnRecvPacket(
+ 	ctx sdk.Context,
++	_ string,
+ 	packet channeltypes.Packet,
+ 	_ sdk.AccAddress,
+ ) ibcexported.Acknowledgement {
+@@ -193,6 +183,7 @@
+ // OnAcknowledgementPacket implements the IBCModule interface
+ func (im IBCModule) OnAcknowledgementPacket(
+ 	_ sdk.Context,
++	_ string,
+ 	_ channeltypes.Packet,
+ 	_ []byte,
+ 	_ sdk.AccAddress,
+@@ -203,8 +194,11 @@
+ // OnTimeoutPacket implements the IBCModule interface
+ func (im IBCModule) OnTimeoutPacket(
+ 	_ sdk.Context,
++	_ string,
+ 	_ channeltypes.Packet,
+ 	_ sdk.AccAddress,
+ ) error {
+ 	return errors.Wrap(types.ErrInvalidChannelFlow, "cannot cause a packet timeout on a host channel end, a host chain does not send a packet over the channel")
+ }
++
++func (im IBCModule) SetICS4Wrapper(wrapper porttypes.ICS4Wrapper) { im.keeper.SetICS4Wrapper(wrapper) }
+--- a/keeper/cache_ctx.go
++++ b/keeper/cache_ctx.go
+@@ -7,7 +7,7 @@
+ 	"runtime"
+ 	"runtime/debug"
+ 
+-	"cosmossdk.io/store/types"
++	"github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ )
+--- a/keeper/events.go
++++ b/keeper/events.go
+@@ -5,7 +5,7 @@
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/cosmos/ibc-go/v8/modules/core/exported"
++	"github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+ // EmitWriteErrorAcknowledgementEvent emits an event signalling an error acknowledgement and including the error details
+--- a/keeper/keeper.go
++++ b/keeper/keeper.go
+@@ -5,8 +5,8 @@
+ 
+ 	"github.com/cosmos/ibc-apps/modules/async-icq/v8/types"
+ 
+-	"cosmossdk.io/log"
+-	storetypes "cosmossdk.io/store/types"
++	"cosmossdk.io/log/v2"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/baseapp"
+ 	"github.com/cosmos/cosmos-sdk/codec"
+@@ -14,8 +14,8 @@
+ 
+ 	capabilitykeeper "github.com/cosmos/ibc-go/modules/capability/keeper"
+ 	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
++	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
++	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
+ )
+ 
+ // Keeper defines the IBC interchain query host keeper
+@@ -23,9 +23,8 @@
+ 	storeKey storetypes.StoreKey
+ 	cdc      codec.BinaryCodec
+ 
+-	ics4Wrapper   types.ICS4Wrapper
+-	channelKeeper types.ChannelKeeper
+-	portKeeper    types.PortKeeper
++	ics4Wrapper      types.ICS4Wrapper
++	coreCapabilities capabilitykeeper.ScopedKeeper
+ 
+ 	scopedKeeper capabilitykeeper.ScopedKeeper
+ 
+@@ -39,18 +38,17 @@
+ // NewKeeper creates a new interchain query Keeper instance
+ func NewKeeper(
+ 	cdc codec.BinaryCodec, key storetypes.StoreKey,
+-	ics4Wrapper types.ICS4Wrapper, channelKeeper types.ChannelKeeper, portKeeper types.PortKeeper,
++	ics4Wrapper types.ICS4Wrapper, coreCapabilities capabilitykeeper.ScopedKeeper,
+ 	scopedKeeper capabilitykeeper.ScopedKeeper, queryRouter *baseapp.GRPCQueryRouter, authority string,
+ ) Keeper {
+ 	return Keeper{
+-		storeKey:      key,
+-		cdc:           cdc,
+-		ics4Wrapper:   ics4Wrapper,
+-		channelKeeper: channelKeeper,
+-		portKeeper:    portKeeper,
+-		scopedKeeper:  scopedKeeper,
+-		queryRouter:   queryRouter,
+-		authority:     authority,
++		storeKey:         key,
++		cdc:              cdc,
++		ics4Wrapper:      ics4Wrapper,
++		coreCapabilities: coreCapabilities,
++		scopedKeeper:     scopedKeeper,
++		queryRouter:      queryRouter,
++		authority:        authority,
+ 	}
+ }
+ 
+@@ -59,17 +57,45 @@
+ 	return ctx.Logger().With("module", fmt.Sprintf("x/%s-%s", ibcexported.ModuleName, types.ModuleName))
+ }
+ 
+-// BindPort stores the provided portID and binds to it, returning the associated capability
++// BindPort preserves the v2.22 core and module owners of the port capability.
+ func (k Keeper) BindPort(ctx sdk.Context, portID string) error {
+-	capability := k.portKeeper.BindPort(ctx, portID)
+-	return k.ClaimCapability(ctx, capability, host.PortPath(portID))
++	if err := host.PortIdentifierValidator(portID); err != nil {
++		return err
++	}
++	return k.bindCapability(ctx, "ports/"+portID)
+ }
+ 
+-// IsBound checks if the interchain query already bound to the desired port
+ func (k Keeper) IsBound(ctx sdk.Context, portID string) bool {
+-	_, ok := k.scopedKeeper.GetCapability(ctx, host.PortPath(portID))
++	_, ok := k.scopedKeeper.GetCapability(ctx, "ports/"+portID)
+ 	return ok
+ }
++
++// BindChannel is called only after the ICQ handshake validates its port and version.
++func (k Keeper) BindChannel(ctx sdk.Context, portID, channelID string) error {
++	if !k.IsBound(ctx, portID) {
++		return fmt.Errorf("ICQ does not own port %s", portID)
++	}
++	if err := host.ChannelIdentifierValidator(channelID); err != nil {
++		return err
++	}
++	return k.bindCapability(ctx, "capabilities/ports/"+portID+"/channels/"+channelID)
++}
++
++func (k Keeper) bindCapability(ctx sdk.Context, path string) error {
++	if cap, found := k.coreCapabilities.GetCapability(ctx, path); found {
++		if k.scopedKeeper.AuthenticateCapability(ctx, cap, path) {
++			return nil
++		}
++		return fmt.Errorf("existing capability %s does not belong to ICQ", path)
++	}
++	cap, err := k.coreCapabilities.NewCapability(ctx, path)
++	if err != nil {
++		return err
++	}
++	return k.scopedKeeper.ClaimCapability(ctx, cap, path)
++}
++
++func (k *Keeper) SetICS4Wrapper(wrapper types.ICS4Wrapper) { k.ics4Wrapper = wrapper }
+ 
+ // GetPort returns the portID for the transfer module. Used in ExportGenesis
+ func (k Keeper) GetPort(ctx sdk.Context) string {
+--- a/keeper/relay.go
++++ b/keeper/relay.go
+@@ -10,7 +10,7 @@
+ 
+ 	abci "github.com/cometbft/cometbft/abci/types"
+ 
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
++	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+ )
+ 
+ // OnRecvPacket handles a given interchain queries packet on a destination host chain.
+--- a/migrations/v2/migrate.go
++++ b/migrations/v2/migrate.go
+@@ -6,7 +6,7 @@
+ 	"github.com/cosmos/ibc-apps/modules/async-icq/v8/exported"
+ 	"github.com/cosmos/ibc-apps/modules/async-icq/v8/types"
+ 
+-	storetypes "cosmossdk.io/store/types"
++	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+ 
+ 	"github.com/cosmos/cosmos-sdk/codec"
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+--- a/module.go
++++ b/module.go
+@@ -21,7 +21,7 @@
+ 
+ 	abci "github.com/cometbft/cometbft/abci/types"
+ 
+-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
++	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
+ )
+ 
+ var (
+--- a/types/expected_keepers.go
++++ b/types/expected_keepers.go
+@@ -3,17 +3,13 @@
+ import (
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	capabilitytypes "github.com/cosmos/ibc-go/modules/capability/types"
+-	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+-	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+-	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
++	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
+ )
+ 
+ // ICS4Wrapper defines the expected ICS4Wrapper for middleware
+ type ICS4Wrapper interface {
+ 	SendPacket(
+ 		ctx sdk.Context,
+-		channelCap *capabilitytypes.Capability,
+ 		sourcePort string,
+ 		sourceChannel string,
+ 		timeoutHeight clienttypes.Height,
+@@ -22,16 +18,3 @@
+ 	) (uint64, error)
+ 	GetAppVersion(ctx sdk.Context, portID, channelID string) (string, bool)
+ }
+-
+-// ChannelKeeper defines the expected IBC channel keeper
+-type ChannelKeeper interface {
+-	GetChannel(ctx sdk.Context, srcPort, srcChan string) (channel channeltypes.Channel, found bool)
+-	GetNextSequenceSend(ctx sdk.Context, portID, channelID string) (uint64, bool)
+-	GetConnection(ctx sdk.Context, connectionID string) (ibcexported.ConnectionI, error)
+-}
+-
+-// PortKeeper defines the expected IBC port keeper
+-type PortKeeper interface {
+-	BindPort(ctx sdk.Context, portID string) *capabilitytypes.Capability
+-	IsBound(ctx sdk.Context, portID string) bool
+-}
+--- a/types/genesis.go
++++ b/types/genesis.go
+@@ -1,7 +1,7 @@
+ package types
+ 
+ import (
+-	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
++	host "github.com/cosmos/ibc-go/v11/modules/core/24-host"
+ )
+ 
+ // DefaultGenesis creates and returns the default interchain query GenesisState

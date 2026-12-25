@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Replay one receipt across native and compatibility RPC on a disposable node."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+import validator_fixture as v
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("candidate", type=Path)
+parser.add_argument("libraries", nargs=4, type=Path,
+                    help="installed tendermint-rpc directories for 0.36.2, 0.37.0, 0.38.0 and 0.39.0 in order")
+args = parser.parse_args()
+binary = args.candidate.resolve()
+chain = "pr72-rpc-fixture"
+probe = Path(__file__).with_name("check-wallet-rpc.mjs")
+versions = ["0.36.2", "0.37.0", "0.38.0", "0.39.0"]
+for package, expected in zip(args.libraries, versions):
+    info = json.loads((package / "package.json").read_text())
+    if info["name"] != "@cosmjs/tendermint-rpc" or info["version"] != expected:
+        parser.error(f"expected @cosmjs/tendermint-rpc {expected} at {package}")
+
+
+def ready():
+    sync = v.request("status")["sync_info"]
+    return not sync["catching_up"] and int(sync["latest_block_height"]) >= 2
+
+
+with v.fixture(binary, chain) as (home, sender):
+    v.cli(binary, "keys", "add", "receiver", "--keyring-backend", "test")
+    receiver = v.cli(binary, "keys", "show", "receiver", "-a", "--keyring-backend", "test")
+    for compat in (False, True):
+        os.environ["PLEDGE_WALLET_RPC_CHAIN_ID"] = chain if compat else ""
+        version = "0.38.0+pledge.rpc.comet.0.40.1" if compat else "0.39.0"
+        with v.node(binary) as wait:
+            wait(ready)
+            if not compat:
+                digest = v.broadcast(binary, wait, "bank", "send", sender, receiver, "13uluna")
+            for package, client in zip(args.libraries, versions):
+                result = subprocess.run(
+                    ["node", probe, v.rpc.replace("tcp:", "http:"), chain, version, digest, package],
+                    text=True, capture_output=True, timeout=60,
+                )
+                if not compat and client in ("0.36.2", "0.37.0"):
+                    if not result.returncode or "Length must be a multiple of 4" not in result.stderr:
+                        raise RuntimeError(f"{client} expected the legacy decoder failure: {result.stderr}")
+                    print(version, client, "reproduced native decoder error")
+                else:
+                    if result.returncode:
+                        raise RuntimeError(f"{client} failed on {version}: {result.stderr}")
+                    print(version, result.stdout.strip())

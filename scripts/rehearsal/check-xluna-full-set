@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Measure signed xLUNA deposits with a position at every bonded validator on a disposable node."""
+import argparse
+import base64
+import hashlib
+import json
+import re
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("sizes", type=int, nargs="+", help="full active set sizes to exercise")
+args = parser.parse_args()
+binary = args.binary.resolve()
+deposit = 100_000_000
+block_gas = 100_000_000
+
+
+def coin(amount):
+    return {"denom": "uluna", "amount": str(amount)}
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def trial(home, count):
+    if not 1 <= count <= 100:
+        raise ValueError("fixture supports 1..100 bonded validators")
+    chain = f"xluna-gas-{count}"
+
+    def cli(*cmd):
+        result = subprocess.run([binary, *cmd, "--home", home], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f"{cmd[:2]}: {result.stderr[-1200:]}")
+        return result.stdout.strip()
+
+    def address(raw, kind):
+        data = cli("debug", "addr", raw.hex())
+        return re.search(rf"Bech32 {kind}: (\S+)", data)[1]
+
+    cli("init", "gas-fixture", "--chain-id", chain)
+    cli("keys", "add", "depositor", "--keyring-backend", "test", "--output", "json")
+    wallet = cli("keys", "show", "depositor", "-a", "--keyring-backend", "test")
+    cli("genesis", "add-genesis-account", wallet, "1000000000000uluna")
+    path = home / "config/genesis.json"
+    genesis = json.loads(path.read_bytes())
+    state = genesis["app_state"]
+    staking = state["staking"]
+    bank = state["bank"]
+    local_pub = base64.b64decode(json.loads(cli("comet", "show-validator"))["key"])
+    roster = []
+    total_bond = 0
+    for i in range(count):
+        # One signer holds quorum so the real node can commit with all test positions bonded.
+        # Extra disposable validators supply staking state; their processes need not run.
+        if i:
+            pem = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519"])
+            der = subprocess.check_output(["openssl", "pkey", "-pubout", "-outform", "DER"], input=pem)
+            pub = der[-32:]
+        else:
+            pub = local_pub
+        raw = hashlib.sha256(pub).digest()[:20]
+        operator = address(raw, "Val")
+        consensus = address(raw, "Con")
+        state["slashing"]["signing_infos"].append({"address": consensus, "validator_signing_info": {
+            "address": consensus, "start_height": "0", "index_offset": "0",
+            "jailed_until": "1970-01-01T00:00:00Z", "tombstoned": False, "missed_blocks_counter": "0"}})
+        stake = 1_000_000_000_000 if i == 0 else 100_000_000
+        total_bond += stake
+        shares = f"{stake}.000000000000000000"
+        staking["validators"].append({
+            "operator_address": operator,
+            "consensus_pubkey": {"@type": "/cosmos.crypto.ed25519.PubKey", "key": base64.b64encode(pub).decode()},
+            "status": "BOND_STATUS_BONDED", "tokens": str(stake), "delegator_shares": shares,
+            "description": {"moniker": f"validator-{i}"}, "unbonding_height": "0",
+            "unbonding_time": "1970-01-01T00:00:00Z", "min_self_delegation": "1",
+            "commission": {"commission_rates": {"rate": "0", "max_rate": "1", "max_change_rate": "1"},
+                           "update_time": "1970-01-01T00:00:00Z"},
+        })
+        staking["delegations"].append({"delegator_address": wallet, "validator_address": operator, "shares": shares})
+        roster.append({"validator": operator, "weight": "1"})
+    bonded_pool = address(hashlib.sha256(b"bonded_tokens_pool").digest()[:20], "Acc")
+    bank["balances"].append({"address": bonded_pool, "coins": [coin(total_bond)]})
+    bank["supply"] = [coin(1_000_000_000_000 + total_bond)]
+    # Start with the policy already active for every validator and raise the
+    # roster and pool limits to the fixture's size.
+    module = state["liquidstaking"]
+    module["params"].update(max_tracked_validators=count, max_pool_share_bps=10000,
+                            boundary_step_gas=str(block_gas))
+    module["revisions"] = [{"version": "1", "first_epoch": "0", "weights": roster}]
+    module["epoch"].update(active_revision="1", eligible=roster)
+    # Only one validator signs. A long window keeps the rest from being jailed
+    # and slashed for downtime while the fixture fills every position.
+    state["slashing"]["params"]["signed_blocks_window"] = "100000"
+    genesis["consensus"]["params"]["block"].update(max_gas=str(block_gas), max_bytes="1000000")
+    genesis["consensus"]["params"]["evidence"]["max_bytes"] = "100000"
+    path.write_text(json.dumps(genesis))
+
+    cfg = home / "config/config.toml"
+    cfg.write_text(cfg.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "500ms"')
+                   .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""'))
+    rpc, peer = port(), port()
+    while rpc == peer:
+        peer = port()
+    endpoint = f"tcp://127.0.0.1:{rpc}"
+    log_path = home / "node.log"
+    with log_path.open("w") as log:
+        proc = subprocess.Popen([binary, "start", "--home", home, "--rpc.laddr", endpoint,
+                                 "--p2p.laddr", f"tcp://127.0.0.1:{peer}", "--p2p.pex=false",
+                                 "--api.enable=false", "--grpc.enable=false", "--grpc-web.enable=false",
+                                 "--minimum-gas-prices", "0uluna"], stdout=log, stderr=log)
+    def rpc_get(path):
+        with urlopen(f"http://127.0.0.1:{rpc}/{path}", timeout=4) as r:
+            return json.load(r).get("result")
+
+    def wait(check):
+        until = time.monotonic() + 90
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                break
+            try:
+                value = check()
+                if value:
+                    return value
+            except (URLError, TimeoutError):
+                pass
+            time.sleep(0.25)
+        raise RuntimeError(log_path.read_text()[-3000:])
+
+    def query(*cmd):
+        return json.loads(cli("q", *cmd, "--node", endpoint, "-o", "json"))
+
+    def stake(fee):
+        result = json.loads(cli("tx", "liquidstaking", "deposit", f"{deposit}uluna", "1",
+                                "--node", endpoint, "--chain-id", chain, "--from", "depositor",
+                                "--keyring-backend", "test", "--gas", str(block_gas), "--fees", f"{fee}uluna",
+                                "-y", "-o", "json"))
+        assert result["code"] == 0, result["raw_log"]
+        tx = wait(lambda: rpc_get("tx?hash=0x" + result["txhash"]))
+        assert tx["tx_result"]["code"] == 0, tx["tx_result"]["log"]
+        return {"gas": int(tx["tx_result"]["gas_used"]), "height": int(tx["height"]), "tx": result["txhash"]}
+
+    def positions(pool):
+        rows = query("staking", "delegations", pool, "--page-limit", "200")["delegation_responses"]
+        return {row["delegation"]["validator_address"]: int(row["balance"]["amount"]) for row in rows}
+
+    try:
+        wait(lambda: rpc_get("block?height=2"))
+        assert int(rpc_get("validators?per_page=1")["total"]) == count
+        pool = query("liquidstaking", "pool")["delegator_address"]
+        # Each deposit goes whole to the validator furthest below its target,
+        # so one deposit per validator gives the module a position at each.
+        # The first pays a large fixture fee, which becomes rewards everywhere.
+        fills = [stake(100_000_000_000 if i == 0 else 0) for i in range(count)]
+        held = positions(pool)
+        assert set(held) == {r["validator"] for r in roster}, len(held)
+        # Later fills settle first, so positions also hold compounded rewards.
+        assert min(held.values()) >= deposit, held
+        last = int(rpc_get("status")["sync_info"]["latest_block_height"])
+        wait(lambda: int(rpc_get("status")["sync_info"]["latest_block_height"]) >= last + 4)
+        before = query("liquidstaking", "pool")
+        # Every deposit withdraws rewards from every position and compounds
+        # them before it prices. This one follows several blocks of rewards:
+        # the worst-case deposit for this roster.
+        settling = stake(0)
+        after = query("liquidstaking", "pool")
+        compounded = int(after["backing"]) - int(before["backing"]) - deposit
+        assert compounded > 0, (before, after)
+        assert after["settlement"]["last_height"] == str(settling["height"])
+        # A deposit in the next block settles again, with one block of
+        # rewards to compound.
+        following = stake(0)
+        assert query("liquidstaking", "pool")["settlement"]["last_height"] == str(following["height"])
+        supply = int(query("bank", "total-supply-of", "uxluna")["amount"]["amount"])
+        return {"validators": count, "block_gas": block_gas,
+                "first_deposit": fills[0], "largest_fill_gas": max(f["gas"] for f in fills),
+                "deposit_with_settlement": settling, "deposit_next_block": following,
+                "compounded_uluna": compounded, "uxluna_supply": supply}
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(30)
+
+
+for size in args.sizes:
+    with tempfile.TemporaryDirectory() as directory:
+        print(json.dumps(trial(Path(directory), size)), flush=True)

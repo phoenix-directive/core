@@ -1,0 +1,45 @@
+diff --git a/x/gov/keeper/proposal.go b/x/gov/keeper/proposal.go
+index e1acfbe..aa1599b 100644
+--- a/x/gov/keeper/proposal.go
++++ b/x/gov/keeper/proposal.go
+@@ -36,7 +36,9 @@ func (k Keeper) SubmitProposal(ctx context.Context, messages []sdk.Msg, metadata
+ 		return v1.Proposal{}, err
+ 	}
+ 
+-	msgTypeURLs := make([]string, 0, len(messages))
++	// Phoenix prepended a comma to each URL. Retain the empty leading
++	// segment for legacy indexers and leave text-only proposals empty.
++	msgTypeURLs := make([]string, 1, len(messages)+1)
+ 
+ 	// Loop through all messages and confirm that each has a handler and the gov module account
+ 	// as the only signer
+diff --git a/x/gov/keeper/proposal_test.go b/x/gov/keeper/proposal_test.go
+index 76a5029..83cf592 100644
+--- a/x/gov/keeper/proposal_test.go
++++ b/x/gov/keeper/proposal_test.go
+@@ -173,11 +173,8 @@ func (suite *KeeperTestSuite) TestSubmitProposal() {
+ 	}
+ }
+ 
+-// TestSubmitProposal_EmitsMessagesWithoutLeadingComma is a regression test for
+-// https://github.com/cosmos/cosmos-sdk/issues/26045 — the proposal_messages
+-// event attribute previously contained a leading comma because each type URL
+-// was prepended with one inside the loop.
+-func (suite *KeeperTestSuite) TestSubmitProposal_EmitsMessagesWithoutLeadingComma() {
++// Terra keeps the historical proposal_messages delimiter for old indexers.
++func (suite *KeeperTestSuite) TestSubmitProposal_EmitsPhoenixMessages() {
+ 	suite.reset()
+ 
+ 	govAcct := suite.govKeeper.GetGovernanceAccount(suite.ctx).GetAddress().String()
+@@ -194,9 +191,9 @@ func (suite *KeeperTestSuite) TestSubmitProposal_EmitsMessagesWithoutLeadingComm
+ 	suite.Require().NotEmpty(attrs)
+ 
+ 	value := attrs[0].Value
+-	suite.Require().False(strings.HasPrefix(value, ","), "proposal_messages must not start with a leading comma, got %q", value)
++	suite.Require().True(strings.HasPrefix(value, ","))
+ 
+-	expected := strings.Join([]string{sdk.MsgTypeURL(prop), sdk.MsgTypeURL(prop)}, ",")
++	expected := "," + strings.Join([]string{sdk.MsgTypeURL(prop), sdk.MsgTypeURL(prop)}, ",")
+ 	suite.Require().Equal(expected, value)
+ }
+ 

@@ -18,7 +18,7 @@ import { VoteOption } from "@terra-money/terra.proto/cosmos/gov/v1beta1/gov";
 import fs from "fs";
 import path from "path";
 
-describe("Alliance Module (https://github.com/terra-money/alliance/tree/release/v0.3.x) ", () => {
+describe("Alliance Module (x/alliance) ", () => {
     // Prepare environment clients, accounts and wallets
     const LCD = getLCDClient();
     const accounts = getMnemonics();

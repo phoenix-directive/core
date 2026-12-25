@@ -1,0 +1,6 @@
+--- PASS: TestKeeperTestSuite (1.51s)
+    --- PASS: TestKeeperTestSuite/TestQueryDenom (0.40s)
+    --- PASS: TestKeeperTestSuite/TestQueryDenomHash (0.32s)
+    --- PASS: TestKeeperTestSuite/TestQueryDenoms (0.27s)
+    --- PASS: TestKeeperTestSuite/TestTotalEscrowForDenom (0.52s)
+ok  	github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper	2.387s

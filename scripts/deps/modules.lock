@@ -1,0 +1,14 @@
+github.com/cosmos/cosmos-sdk@v0.55.2 h1:wcN0FcibHsByxGhfCUhAGy4bfiULo//NJRUu/R+Xne4=
+github.com/phoenix-directive/cosmos-sdk@v0.53.7-terra.0 h1:2KrU6Te0zWLdTV6k2Lb1z8WqiObLHIdD8ZHBASlh7gI=
+github.com/phoenix-directive/cosmos-sdk@v0.50.15-terra.0 h1:V9B8wAkXBl1pI0cTE1AyO+s7gx6aZl4L6aX9eplo5lc=
+cosmossdk.io/api@v1.1.0 h1:/IcKzMGxzr+Xog95+TXEOMXxBulGs2M3jSa4jmEiK7s=
+cosmossdk.io/api@v0.9.2 h1:9i9ptOBdmoIEVEVWLtYYHjxZonlF/aOVODLFaxpmNtg=
+github.com/cometbft/cometbft@v0.40.1 h1:mYA1p9Ud0nkh3cMdC9z+ruiGkpEB+dSjIZ/jegMnsz4=
+github.com/cosmos/iavl@v1.2.9 h1:M9rWxqnvnCHb2LmsVLdZ9KGx24ak3q1+xsa/zVWertQ=
+github.com/CosmWasm/wasmd@v0.70.6 h1:IFPjl3JrArYOZjhaWyOcc0jcqvVqrcClvHMM/GTV/9Y=
+github.com/cosmos/ibc-go/modules/capability@v1.0.1 h1:ibwhrpJ3SftEEZRxCRkH0fQZ9svjthrX2+oXdZvzgGI=
+github.com/cosmos/ibc-go/v11@v11.2.0 h1:CgCJYCwf3FlA9U3IovQq/q7lfTJ0pll3GgqWAwWO0wY=
+github.com/cosmos/ibc-apps/modules/ibc-hooks/v11@v11.0.0 h1:szI3R+ObqczcdS3W4VkVmB6PwvSkT+eVCRw4EDU68qA=
+cosmossdk.io/tools/rosetta@v0.2.1-0.20230613133644-0a778132a60f h1:p/pez1Q7Xwh9AiHWMA0uHxsB+XpReABHr6xCyMWdDAg=
+github.com/cosmos/ibc-apps/modules/async-icq/v8@v8.0.0 h1:nKP2+Rzlz2iyvTosY5mvP+aEBPe06oaDl3G7xLGBpNI=
+github.com/cosmos/ibc-go/v8@v8.8.0 h1:Xn4/Xzt7JZihKRRSe8xJ65zG7PwrSnIWYRoQDK9hhME=

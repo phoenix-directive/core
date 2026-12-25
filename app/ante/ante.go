@@ -1,8 +1,8 @@
 package ante
 
 import (
-	ibcante "github.com/cosmos/ibc-go/v8/modules/core/ante"
-	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
+	ibcante "github.com/cosmos/ibc-go/v11/modules/core/ante"
+	ibckeeper "github.com/cosmos/ibc-go/v11/modules/core/keeper"
 	"github.com/terra-money/core/v2/app/ante/blacklist"
 	"github.com/terra-money/core/v2/app/recoverylock"
 	feesharekeeper "github.com/terra-money/core/v2/x/feeshare/keeper"

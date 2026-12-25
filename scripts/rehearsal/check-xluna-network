@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Soak x/liquidstaking on a local network of real validator processes with faults, a bad holder and an outside checker.
+
+Five validators run as separate processes and reach consensus over p2p. A
+pre-scheduled run of policy revisions keeps the module's stake moving. While
+the holder bot (xluna_bot) trades, exits, floods a batch with one-unit
+records and times operations to the boundary, the script:
+
+  1. kills one validator until it is slashed for downtime, restarts it and
+     unjails it;
+  2. submits delayed double-sign evidence signed with a second, running
+     validator's own key;
+  3. kills and revives a third validator the same way;
+  4. submits double-sign evidence against the first for a height before its
+     downtime slash: an older infraction slashed second.
+
+The outside checker (xluna_audit) follows every block as it is made. At the
+end every holder leaves, waits out the unbonding time and claims. The run
+passes if the checker found no violation, it saw all four slashes, the bot
+was refused what it must be refused, every record was paid, only the locked
+shares remain and every node reports the same app hash.
+"""
+import argparse
+import base64
+import hashlib
+import json
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+sys.dont_write_bytecode = True
+import xluna_audit  # noqa: E402
+import xluna_bot  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("binary", type=Path)
+parser.add_argument("equivocate", type=Path, help="build of ./scripts/rehearsal/equivocate")
+parser.add_argument("--validators", type=int, default=5)
+parser.add_argument("--seed", type=int, default=1)
+parser.add_argument("--log", type=Path, help="write the bot's operations here, one JSON object a line")
+args = parser.parse_args()
+binary, tool, count = args.binary.resolve(), args.equivocate.resolve(), args.validators
+assert count >= 5, "the faults need five validators to keep two thirds of the power online"
+chain = "xluna-network"
+self_stake, outside_stake = 1_000_000_000, 100_000_000
+unbonding_seconds = 140  # an epoch is a seventh of it: twenty seconds
+window = 30  # blocks until a silent validator is slashed for downtime
+
+
+def coin(amount):
+    return {"denom": "uluna", "amount": str(amount)}
+
+
+def ports(n):
+    """n free ports, held open together so none repeats."""
+    socks = [socket.socket() for _ in range(n)]
+    for s in socks:
+        s.bind(("127.0.0.1", 0))
+    out = [s.getsockname()[1] for s in socks]
+    for s in socks:
+        s.close()
+    return out
+
+
+def run(root):
+    homes = [root / f"node{i}" for i in range(count)]
+    keyring = homes[0]
+
+    def cli(home, *cmd):
+        result = subprocess.run([binary, *cmd, "--home", home], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f"{cmd[:3]}: {result.stderr[-1200:]}")
+        return result.stdout.strip()
+
+    def address(raw, kind):
+        return re.search(rf"Bech32 {kind}: (\S+)", cli(keyring, "debug", "addr", raw.hex()))[1]
+
+    def key(name):
+        cli(keyring, "keys", "add", name, "--keyring-backend", "test", "--output", "json")
+        return cli(keyring, "keys", "show", name, "-a", "--keyring-backend", "test")
+
+    for i, home in enumerate(homes):
+        cli(home, "init", f"node{i}", "--chain-id", chain)
+    users = [f"user-{i}" for i in range(4)]
+    funded = {name: key(name) for name in users + ["outsider"] + [f"val-{i}" for i in range(count)]}
+    for name, account in funded.items():
+        cli(keyring, "genesis", "add-genesis-account", account, "1000000000000uluna")
+
+    path = homes[0] / "config/genesis.json"
+    genesis = json.loads(path.read_bytes())
+    state = genesis["app_state"]
+    staking, bank = state["staking"], state["bank"]
+    operators, node_ids = [], []
+    for i, home in enumerate(homes):
+        pub = base64.b64decode(json.loads(cli(home, "comet", "show-validator"))["key"])
+        consensus = address(hashlib.sha256(pub).digest()[:20], "Con")
+        account = funded[f"val-{i}"]
+        operator = cli(keyring, "keys", "show", f"val-{i}", "-a", "--bech", "val", "--keyring-backend", "test")
+        state["slashing"]["signing_infos"].append({"address": consensus, "validator_signing_info": {
+            "address": consensus, "start_height": "0", "index_offset": "0",
+            "jailed_until": "1970-01-01T00:00:00Z", "tombstoned": False, "missed_blocks_counter": "0"}})
+        total = self_stake + outside_stake
+        staking["validators"].append({
+            "operator_address": operator,
+            "consensus_pubkey": {"@type": "/cosmos.crypto.ed25519.PubKey", "key": base64.b64encode(pub).decode()},
+            "status": "BOND_STATUS_BONDED", "tokens": str(total), "delegator_shares": f"{total}.000000000000000000",
+            "description": {"moniker": f"validator-{i}"}, "unbonding_height": "0",
+            "unbonding_time": "1970-01-01T00:00:00Z", "min_self_delegation": "1",
+            "commission": {"commission_rates": {"rate": "0.05", "max_rate": "1", "max_change_rate": "1"},
+                           "update_time": "1970-01-01T00:00:00Z"},
+        })
+        # Each validator has its operator's stake and an ordinary delegator's.
+        for delegator, amount in ((account, self_stake), (funded["outsider"], outside_stake)):
+            staking["delegations"].append({"delegator_address": delegator, "validator_address": operator,
+                                           "shares": f"{amount}.000000000000000000"})
+        operators.append(operator)
+        node_ids.append(cli(home, "comet", "show-node-id"))
+    bonded = count * (self_stake + outside_stake)
+    bank["balances"].append({"address": address(hashlib.sha256(b"bonded_tokens_pool").digest()[:20], "Acc"),
+                             "coins": [coin(bonded)]})
+    bank["supply"] = [coin(len(funded) * 1_000_000_000_000 + bonded)]
+
+    staking["params"]["unbonding_time"] = f"{unbonding_seconds}s"
+    state["slashing"]["params"].update(signed_blocks_window=str(window), min_signed_per_window="0.5",
+                                       slash_fraction_downtime="0.01", slash_fraction_double_sign="0.05",
+                                       downtime_jail_duration="5s")
+    # The roster's weights turn every second epoch, so stake is always on
+    # the move: two redelegations a block, no cooldown, no deadband.
+    module = state["liquidstaking"]
+    module["params"].update(max_pool_share_bps=10000, movement_page_size=2, movement_deadband_bps=0,
+                            module_redelegation_cooldown="0s", allocation_page_size=8)
+    even = [{"validator": o, "weight": "1"} for o in operators]
+    module["revisions"] = [{"version": "1", "first_epoch": "0", "weights": even}]
+    for turn in range(1, 16):
+        weights = [{"validator": o, "weight": "4" if i == turn % count else "1"} for i, o in enumerate(operators)]
+        module["revisions"].append({"version": str(turn + 1), "first_epoch": str(2 * turn), "weights": weights})
+    module["epoch"].update(active_revision="1", eligible=even)
+    path.write_text(json.dumps(genesis))
+    for home in homes[1:]:
+        (home / "config/genesis.json").write_text(path.read_text())
+
+    rpc_ports, p2p_ports = ports(count), ports(count)
+    peers = ",".join(f"{node_ids[i]}@127.0.0.1:{p2p_ports[i]}" for i in range(count))
+    for home in homes:
+        cfg = home / "config/config.toml"
+        cfg.write_text(cfg.read_text().replace('timeout_commit = "5s"', 'timeout_commit = "1s"')
+                       .replace('pprof_laddr = "localhost:6060"', 'pprof_laddr = ""')
+                       .replace("addr_book_strict = true", "addr_book_strict = false")
+                       .replace("allow_duplicate_ip = false", "allow_duplicate_ip = true"))
+    procs = [None] * count
+
+    def start(i):
+        log = (homes[i] / "node.log").open("a")
+        procs[i] = subprocess.Popen(
+            [binary, "start", "--home", homes[i], "--rpc.laddr", f"tcp://127.0.0.1:{rpc_ports[i]}",
+             "--p2p.laddr", f"tcp://127.0.0.1:{p2p_ports[i]}", "--p2p.persistent_peers", peers,
+             "--api.enable=false", "--grpc.enable=false", "--grpc-web.enable=false",
+             "--minimum-gas-prices", "0uluna"], stdout=log, stderr=log)
+
+    def stop(i):
+        procs[i].send_signal(signal.SIGTERM)
+        procs[i].wait(30)
+
+    endpoint = f"tcp://127.0.0.1:{rpc_ports[0]}"
+
+    def rpc_get(i, path):
+        with urlopen(f"http://127.0.0.1:{rpc_ports[i]}/{path}", timeout=5) as r:
+            return json.load(r).get("result")
+
+    def height(i=0):
+        return int(rpc_get(i, "status")["sync_info"]["latest_block_height"])
+
+    failure = []  # the first exception of a background thread
+
+    def wait(check, seconds=180, what="a condition"):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if failure:
+                raise failure[0]
+            if procs[0].poll() is not None:
+                break
+            try:
+                if value := check():
+                    return value
+            except (URLError, TimeoutError, ConnectionError, RuntimeError):
+                pass
+            time.sleep(0.5)
+        text = (homes[0] / "node.log").read_text()
+        at = text.find("panic:")
+        raise RuntimeError(f"timed out waiting for {what}: " + (text[at:at + 1500] if at >= 0 else text[-1500:]))
+
+    def query(*cmd):
+        return json.loads(cli(keyring, "q", *cmd, "--node", endpoint, "-o", "json"))
+
+    def validator(i):
+        return query("staking", "validator", operators[i])["validator"]
+
+    def background(fn):
+        def guarded():
+            try:
+                fn()
+            except BaseException as error:  # noqa: BLE001 - reported by the main thread
+                failure.append(error)
+        thread = threading.Thread(target=guarded, daemon=True)
+        thread.start()
+        return thread
+
+    for i in range(count):
+        start(i)
+    try:
+        wait(lambda: height() >= 4, what="the network to start")
+
+        # The checker follows the chain from its second block.
+        auditor = xluna_audit.Auditor(binary, endpoint)
+        checked = {"height": 1, "until": None}
+
+        def follow():
+            while checked["until"] is None or checked["height"] < checked["until"]:
+                if checked["height"] < height():
+                    auditor.check(checked["height"] + 1)
+                    checked["height"] += 1
+                else:
+                    time.sleep(0.3)
+        follower = background(follow)
+
+        # The holder starts at once and runs until it is told to stop.
+        ops = args.log.open("w") if args.log else None
+        bot = xluna_bot.Bot(binary, endpoint, chain, keyring, users, seed=args.seed, gas="5000000",
+                            log=(lambda row: ops.write(json.dumps(row) + "\n")) if ops else (lambda row: None))
+        halt = threading.Event()
+        trader = background(lambda: bot.run(3600, halt))
+
+        def silence(i):
+            """Kill validator i until it is slashed for downtime, then revive and unjail it."""
+            before = height()
+            stop(i)
+            wait(lambda: validator(i).get("jailed"), what=f"validator {i} to be jailed for downtime")
+            start(i)
+            wait(lambda: height(i) >= height() - 2, what=f"validator {i} to catch up")
+            time.sleep(6)  # the jail lasts five seconds
+
+            def unjailed():
+                subprocess.run([binary, "tx", "slashing", "unjail", "--from", f"val-{i}", "--keyring-backend", "test",
+                                "--home", keyring, "--node", endpoint, "--chain-id", chain, "--fees", "0uluna",
+                                "--gas", "400000", "-y", "-o", "json"], capture_output=True, text=True)
+                time.sleep(3)
+                return not validator(i).get("jailed")
+            wait(unjailed, what=f"validator {i} to be unjailed")
+            return before
+
+        def accuse(i, at):
+            """Submit evidence that validator i double-signed at a height, signed with its own key."""
+            out = subprocess.run([tool, "-node", endpoint, "-chain-id", chain, "-height", str(at),
+                                  "-key-file", homes[i] / "config/priv_validator_key.json"], capture_output=True, text=True)
+            assert out.returncode == 0, out.stderr
+            wait(lambda: validator(i).get("jailed"), what=f"validator {i} to be tombstoned")
+
+        wait(lambda: height() >= window + 8, seconds=240, what="the downtime window to open")
+        was_up = silence(1)
+        accuse(2, height() - 25)
+        silence(3)
+        # An infraction from before validator 1's downtime slash, slashed after it.
+        accuse(1, was_up - 2)
+        time.sleep(20)  # a last stretch of trading
+
+        # Everyone leaves, waits out the unbonding time and claims.
+        halt.set()
+        trader.join(120)
+        bot.leave()
+
+        def all_paid():
+            bot.claim_all()
+            return not bot.unpaid()
+        wait(all_paid, seconds=unbonding_seconds + 200, what="every record to be paid")
+
+        last = height()
+        checked["until"] = last
+        follower.join(600)
+        if failure:
+            raise failure[0]
+        auditor.check_batches(last)
+        report = auditor.report(2, last)
+        assert not report["violations"], report["violations"]
+        reasons = sorted(s["reason"] for s in report["slashes"])
+        assert reasons == ["double_sign", "double_sign", "missing_signature", "missing_signature"], report["slashes"]
+        assert any(s["repeated"] for s in report["slashes"]), report["slashes"]
+        assert not bot.unexpected, bot.unexpected
+
+        pool = query("liquidstaking", "pool")
+        assert not pool.get("pause", {}).get("paused"), pool
+        assert pool["supply"] == pool["accounting"]["locked_shares"], pool
+        # Every node that is still running agrees on the state.
+        common = min(height(i) for i in range(count)) - 1
+        hashes = {rpc_get(i, f"block?height={common}")["block"]["header"]["app_hash"] for i in range(count)}
+        assert len(hashes) == 1, hashes
+        assert max(height(i) for i in range(count)) - common <= 4
+        return {"validators": count, "blocks": last, "audited_blocks": report["blocks"], "slashes": report["slashes"],
+                "warnings": len(report["warnings"]), "max_boundary_step_gas": report["max_boundary_step_gas"],
+                "operations": bot.stats, "dust_records": len(bot.dust), "backing_left": int(pool["backing"]),
+                "supply_left": int(pool["supply"]), "app_hash_at": common, "app_hash": hashes.pop()}
+    finally:
+        for proc in procs:
+            if proc and proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+        for proc in procs:
+            if proc:
+                try:
+                    proc.wait(30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+with tempfile.TemporaryDirectory() as directory:
+    print(json.dumps(run(Path(directory))), flush=True)

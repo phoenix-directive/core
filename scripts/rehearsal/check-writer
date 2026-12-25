@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Read-only admission check. Pass direct backend URLs, never a pooled endpoint."""
+import argparse
+import json
+import re
+import time
+from urllib.request import urlopen
+
+
+def status(endpoint, chain):
+    with urlopen(endpoint.rstrip("/") + "/status", timeout=4) as response:
+        result = json.load(response)["result"]
+    if result["node_info"]["network"] != chain or result["sync_info"]["catching_up"] is not False:
+        raise ValueError("wrong network or syncing")
+    sync = result["sync_info"]
+    node = result["node_info"]["id"]
+    if not isinstance(node, str) or not re.fullmatch(r"[a-fA-F0-9]{40}", node):
+        raise ValueError("invalid Comet node ID")
+    return node.lower(), int(sync["latest_block_height"]), block_hash(sync["latest_block_hash"])
+
+
+def block_hash(value):
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", value):
+        raise ValueError("invalid block hash")
+    return value.upper()
+
+
+def hash_at(endpoint, chain, height):
+    with urlopen(endpoint.rstrip("/") + f"/block?height={height}", timeout=4) as response:
+        result = json.load(response)["result"]
+    header = result["block"]["header"]
+    if header["chain_id"] != chain or int(header["height"]) != height:
+        raise ValueError("unexpected chain or height in block response")
+    return block_hash(result["block_id"]["hash"])
+
+
+def check(args):
+    node, before, _ = status(args.backend, args.chain)
+    time.sleep(args.interval)
+    current, after, backend_hash = status(args.backend, args.chain)
+    reference, tip, reference_hash = status(args.reference, args.chain)
+    if node != current or node == reference:
+        raise ValueError("need stable backend and independent reference")
+    if before < 1 or tip < 1 or after <= before or abs(tip - after) > args.lag:
+        raise ValueError(f"height check failed {before} -> {after}, reference {tip}")
+    # Rebuilt rehearsal networks can reuse a chain ID. Compare at a fixed
+    # height so the leading node can keep advancing during this check.
+    common = min(after, tip)
+    if after > common:
+        backend_hash = hash_at(args.backend, args.chain, common)
+    if tip > common:
+        reference_hash = hash_at(args.reference, args.chain, common)
+    if backend_hash != reference_hash:
+        raise ValueError(f"block hash mismatch at height {common}")
+    print(json.dumps(dict(node=node, height=after, reference=tip,
+                          compared_height=common, block_hash=backend_hash)))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("chain")
+    parser.add_argument("backend")
+    parser.add_argument("reference")
+    parser.add_argument("--interval", type=float, default=15)
+    parser.add_argument("--lag", type=int, default=2)
+    try:
+        check(parser.parse_args())
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(str(exc))

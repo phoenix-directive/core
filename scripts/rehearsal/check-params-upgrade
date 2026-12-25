@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Test governance payloads spanning the v2.22.2 upgrade on an isolated validator."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+from governance_params import AUTHORITY, update, verify
+from validator_fixture import broadcast, cli, fixture, node, query, request, rpc
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("baseline", type=Path)
+args.add_argument("candidate", type=Path)
+options = args.parse_args()
+old, new = options.baseline.resolve(), options.candidate.resolve()
+chain = "pledge-params-fixture"
+height = 52
+
+
+def params(binary, module):
+    data = query(binary, module, "params")
+    return data.get("params", data)
+
+
+def propose(binary, wait, number, messages, check=False):
+    proposal = dict(messages=messages, title=f"Test {number}", summary="Governance migration check",
+                    deposit="10000000uluna", expedited=False, metadata="")
+    path = home / "proposal.json"
+    path.write_text(json.dumps(proposal))
+    if check:
+        unsigned = cli(binary, "tx", "gov", "submit-proposal", path, "--from", "v",
+                       "--generate-only", "--chain-id", chain, "--node", rpc,
+                       "--keyring-backend", "test", "-o", "json")
+        verify(proposal, json.loads(unsigned))
+        unsigned_path = home / "unsigned.json"
+        unsigned_path.write_text(unsigned)
+        wire = cli(binary, "tx", "encode", unsigned_path)
+        verify(proposal, json.loads(cli(binary, "tx", "decode", wire, "-o", "json")))
+    broadcast(binary, wait, "gov", "submit-proposal", path)
+    broadcast(binary, wait, "gov", "vote", str(number), "yes")
+    print("voted", number, flush=True)
+
+
+def outcome(number):
+    data = query(new, "gov", "proposal", str(number))
+    proposal = data.get("proposal", data)
+    if proposal["status"] != "PROPOSAL_STATUS_VOTING_PERIOD":
+        return proposal
+
+
+with fixture(old, chain) as (home, _):
+    baseline_version = cli(old, "version")
+    if baseline_version != "v2.22.2" and not baseline_version.startswith("v2.22.2-"):
+        raise ValueError(f"expected v2.22.2 baseline, got {baseline_version!r}")
+    with node(old) as wait:
+        wait(lambda: request("block?height=1"))
+        propose(old, wait, 1, [{"@type": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade",
+                 "authority": AUTHORITY, "plan": {"name": "v2.23", "height": str(height)}}])
+        edits = {"auth": {"max_memo_characters": "258"}, "staking": {"max_validators": 152},
+                 "mint": {"blocks_per_year": "6311521"}}
+        legacy = {module: params(old, module) for module in edits}
+        wait(lambda: request(f"block?height={height - 18}"))
+        for number, module in enumerate(edits, 2):
+            fields = dict(legacy[module], **edits[module])
+            propose(old, wait, number, [{"@type": f"/cosmos.{module}.v1beta1.MsgUpdateParams",
+                    "authority": AUTHORITY, "params": fields}])
+        for number in range(2, 5):
+            state = query(old, "gov", "proposal", str(number))
+            assert state.get("proposal", state)["status"] == "PROPOSAL_STATUS_VOTING_PERIOD"
+        wait(lambda: (home / "data/upgrade-info.json").exists())
+    with node(new) as wait:
+        wait(lambda: request(f"block?height={height + 1}"))
+        assert int(query(new, "upgrade", "applied", "v2.23")["height"]) == height
+        for number, module in enumerate(edits, 2):
+            result = wait(lambda: outcome(number))
+            print("legacy", module, result["status"], result.get("failed_reason"), flush=True)
+            actual = params(new, module)
+            if module == "mint":
+                assert result["status"] == "PROPOSAL_STATUS_PASSED", result
+                assert actual == dict(legacy[module], **edits[module], max_supply="0"), actual
+            else:
+                assert result["status"] == "PROPOSAL_STATUS_FAILED", result
+                if module == "auth":
+                    assert int(actual["sig_verify_cost_mldsa65"]) == 750
+                else:
+                    assert actual["key_rotation_fee"] == {"denom": actual["bond_denom"], "amount": "1000000"}
+                assert all(actual[k] == v for k, v in legacy[module].items()), actual
+
+        edits["mint"] = {"blocks_per_year": "6311522", "max_supply": "0"}
+        complete = [update(module, params(new, module), edits[module]) for module in edits]
+        propose(new, wait, 5, complete, check=True)
+        result = wait(lambda: outcome(5))
+        assert result["status"] == "PROPOSAL_STATUS_PASSED", result
+        for module, msg in zip(edits, complete):
+            assert params(new, module) == msg["params"], module
+        print(json.dumps(complete))

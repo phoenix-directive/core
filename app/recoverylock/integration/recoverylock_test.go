@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"cosmossdk.io/log"
+	"cosmossdk.io/log/v2"
 	"cosmossdk.io/math"
-	"cosmossdk.io/x/feegrant"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/crypto/ed25519"
@@ -34,16 +33,19 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	crisistypes "github.com/cosmos/cosmos-sdk/x/crisis/types"
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
+	"github.com/cosmos/cosmos-sdk/x/feegrant"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-	icacontroller "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
-	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
-	ibcfeetypes "github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
-	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
-	alliancetypes "github.com/terra-money/alliance/x/alliance/types"
+	icacontroller "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/controller/types"
+	icatypes "github.com/cosmos/ibc-go/v11/modules/apps/27-interchain-accounts/types"
+	ibcfeetypes "github.com/cosmos/ibc-go/v11/modules/apps/29-fee/types"
+	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
+	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	alliancetypes "github.com/terra-money/core/v2/x/alliance/types"
 	feesharetypes "github.com/terra-money/core/v2/x/feeshare/types"
+	liquidstakingtypes "github.com/terra-money/core/v2/x/liquidstaking/types"
 	tokenfactorytypes "github.com/terra-money/core/v2/x/tokenfactory/types"
 
 	"github.com/stretchr/testify/require"
@@ -188,6 +190,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 		send(vault),
 	})
 	rejected = append(rejected, sign(wrapAuthz(&mixed, 2), nil, otherKey))
+	rejected = append(rejected, sign(wrapAuthz(vestingtypes.NewMsgDonateAllVestingTokens(listed), 1), nil, otherKey))
 	wrappedBurn := &tokenfactorytypes.MsgBurn{Sender: other.String(), Amount: sdk.NewInt64Coin(config.BondDenom, 1), BurnFromAddress: listed.String()}
 	rejected = append(rejected, sign(wrapAuthz(wrappedBurn, 3), nil, otherKey))
 	wrappedAllowance := &wasmtypes.MsgExecuteContract{Sender: other.String(), Contract: vault.String(),
@@ -223,14 +226,18 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 			Fee: ibcfeetypes.Fee{RecvFee: allowedCoins}},
 		&ibcfeetypes.MsgRegisterPayee{Relayer: wallet, Payee: recipient, PortId: "transfer", ChannelId: "channel-0"},
 		&ibcfeetypes.MsgRegisterCounterpartyPayee{Relayer: wallet, CounterpartyPayee: recipient, PortId: "transfer", ChannelId: "channel-0"},
-		&icacontroller.MsgRegisterInterchainAccount{Owner: wallet, ConnectionId: "connection-0"},
+		icacontroller.NewMsgRegisterInterchainAccount("connection-0", wallet, "", channeltypes.ORDERED),
 		&wasmtypes.MsgExecuteContract{Sender: wallet, Contract: recipient, Msg: []byte(`{"claim":{}}`)},
 		&wasmtypes.MsgInstantiateContract{Sender: wallet, CodeID: 1, Label: "fixture", Msg: []byte("{}")},
 		&wasmtypes.MsgMigrateContract{Sender: wallet, Contract: recipient, CodeID: 1, Msg: []byte("{}")},
 		&wasmtypes.MsgUpdateAdmin{Sender: wallet, Contract: recipient, NewAdmin: recipient},
 		&tokenfactorytypes.MsgCreateDenom{Sender: wallet, Subdenom: "fixture"},
 		&alliancetypes.MsgDelegate{DelegatorAddress: wallet, ValidatorAddress: valAddr, Amount: amount},
-		&vestingtypes.MsgDonateAllVestingTokens{FromAddress: wallet},
+		&liquidstakingtypes.MsgDeposit{Signer: wallet, Recipient: recipient, Amount: amount, MinShares: math.OneInt(), OperationId: "recovery-test"},
+		&liquidstakingtypes.MsgDonate{Signer: wallet, Amount: amount},
+		&liquidstakingtypes.MsgRedeem{Signer: wallet, Recipient: recipient, Shares: math.OneInt()},
+		&liquidstakingtypes.MsgCancelRedeem{Recipient: wallet, Shares: math.OneInt()},
+		&liquidstakingtypes.MsgClaim{Signer: wallet, BatchId: 1},
 		&govv1.MsgDeposit{Depositor: wallet, ProposalId: 1, Amount: sdk.NewCoins(amount)},
 		&govv1beta1.MsgDeposit{Depositor: wallet, ProposalId: 1, Amount: sdk.NewCoins(amount)},
 		&govv1.MsgCancelProposal{Proposer: wallet, ProposalId: 1},
@@ -238,6 +245,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 		&feesharetypes.MsgRegisterFeeShare{DeployerAddress: wallet, ContractAddress: recipient, WithdrawerAddress: recipient},
 		&feesharetypes.MsgUpdateFeeShare{DeployerAddress: wallet, ContractAddress: recipient, WithdrawerAddress: recipient},
 		&crisistypes.MsgVerifyInvariant{Sender: wallet, InvariantModuleName: "bank", InvariantRoute: "total-supply"},
+		vestingtypes.NewMsgDonateAllVestingTokens(listed),
 		&vestingtypes.MsgCreateVestingAccount{FromAddress: wallet, ToAddress: vault.String(), Amount: allowedCoins, EndTime: expiry.Unix()},
 		&vestingtypes.MsgCreatePermanentLockedAccount{FromAddress: wallet, ToAddress: vault.String(), Amount: allowedCoins},
 		&vestingtypes.MsgCreatePeriodicVestingAccount{FromAddress: wallet, ToAddress: vault.String(), StartTime: start.Unix(),
@@ -270,6 +278,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 	}
 	require.Equal(t, before, balance(listed))
 
+	checkVestingDonation(t, chain, stateCtx().WithBlockTime(start.Add(2*time.Second)), other, sdk.ValAddress(val.Address))
 	checkPacketDispatch(t, chain, stateCtx().WithBlockTime(start.Add(2*time.Second)), listed, vault, other)
 
 	revoke := &authz.MsgRevoke{Granter: listed.String(), Grantee: other.String(), MsgTypeUrl: sdk.MsgTypeURL(&banktypes.MsgSend{})}

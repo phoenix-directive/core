@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Run the bad holder (xluna_bot) against a live chain.
+
+  soak-xluna build/terrad --node tcp://host:26657 --chain-id pledge-test-1 \
+      --home ~/.soak --keys soak-1,soak-2,soak-3 --hours 24 --fees 5000uluna
+
+The keys must be in the test keyring under --home and hold LUNA. Each
+operation is printed as a JSON line. Run audit-xluna --follow beside it: the
+bot judges nothing but the sends the chain must refuse. With --leave the
+keys exit with all they hold at the end, and the bot keeps claiming until
+every record is paid or --leave-hours have passed.
+
+Validator faults are not this tool's: stop a validator to have it slashed
+for downtime, and use scripts/rehearsal/equivocate with a sacrificial
+validator's key for delayed double-sign evidence.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import xluna_bot  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--node", default="tcp://127.0.0.1:26657")
+parser.add_argument("--chain-id", required=True)
+parser.add_argument("--home", type=Path, required=True, help="directory holding the test keyring")
+parser.add_argument("--keys", required=True, help="comma-separated key names")
+parser.add_argument("--hours", type=float, default=1)
+parser.add_argument("--seed", type=int, default=int(time.time()))
+parser.add_argument("--max-luna", type=int, default=50, help="largest single deposit")
+parser.add_argument("--gas", default="5000000")
+parser.add_argument("--fees", default="0uluna")
+parser.add_argument("--leave", action="store_true", help="exit with everything at the end and claim it")
+parser.add_argument("--leave-hours", type=float, default=0, help="how long to keep claiming after leaving")
+args = parser.parse_args()
+
+bot = xluna_bot.Bot(args.binary.resolve(), args.node, args.chain_id, args.home, args.keys.split(","),
+                    seed=args.seed, max_luna=args.max_luna, gas=args.gas, fees=args.fees)
+print(json.dumps({"seed": args.seed, "keys": bot.address}), flush=True)
+try:
+    bot.run(args.hours * 3600)
+    if args.leave:
+        bot.leave()
+        until = time.monotonic() + args.leave_hours * 3600
+        while bot.unpaid() and time.monotonic() < until:
+            bot.claim_all()
+            time.sleep(30)
+except KeyboardInterrupt:
+    pass
+print(json.dumps({"operations": bot.stats, "dust_records": len(bot.dust), "unpaid_records": len(bot.unpaid()),
+                  "unexpected": bot.unexpected}), flush=True)
+sys.exit(1 if bot.unexpected else 0)

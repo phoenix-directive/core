@@ -1,0 +1,222 @@
+diff --git a/x/wasm/keeper/migrations.go b/x/wasm/keeper/migrations.go
+index 5188c5b..0af025c 100644
+--- a/x/wasm/keeper/migrations.go
++++ b/x/wasm/keeper/migrations.go
+@@ -3,21 +3,18 @@ package keeper
+ import (
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+ 
+-	"github.com/CosmWasm/wasmd/x/wasm/exported"
+ 	v1 "github.com/CosmWasm/wasmd/x/wasm/migrations/v1"
+-	v2 "github.com/CosmWasm/wasmd/x/wasm/migrations/v2"
+ 	v3 "github.com/CosmWasm/wasmd/x/wasm/migrations/v3"
+ )
+ 
+ // Migrator is a struct for handling in-place store migrations.
+ type Migrator struct {
+-	keeper         Keeper
+-	legacySubspace exported.Subspace
++	keeper Keeper
+ }
+ 
+ // NewMigrator returns a new Migrator.
+-func NewMigrator(keeper Keeper, legacySubspace exported.Subspace) Migrator {
+-	return Migrator{keeper: keeper, legacySubspace: legacySubspace}
++func NewMigrator(keeper Keeper) Migrator {
++	return Migrator{keeper: keeper}
+ }
+ 
+ // Migrate1to2 migrates from version 1 to 2.
+@@ -25,12 +22,6 @@ func (m Migrator) Migrate1to2(ctx sdk.Context) error {
+ 	return v1.NewMigrator(m.keeper, m.keeper.addToContractCreatorSecondaryIndex).Migrate1to2(ctx)
+ }
+ 
+-// Migrate2to3 migrates the x/wasm module state from the consensus
+-// version 2 to version 3.
+-func (m Migrator) Migrate2to3(ctx sdk.Context) error {
+-	return v2.MigrateStore(ctx, m.keeper.storeService, m.legacySubspace, m.keeper.cdc)
+-}
+-
+ // Migrate3to4 migrates the x/wasm module state from the consensus
+ // version 3 to version 4.
+ func (m Migrator) Migrate3to4(ctx sdk.Context) error {
+diff --git a/x/wasm/keeper/test_common.go b/x/wasm/keeper/test_common.go
+index 949b914..be6c246 100644
+--- a/x/wasm/keeper/test_common.go
++++ b/x/wasm/keeper/test_common.go
+@@ -52,15 +52,11 @@ import (
+ 	evidencetypes "github.com/cosmos/cosmos-sdk/x/evidence/types"
+ 	"github.com/cosmos/cosmos-sdk/x/feegrant"
+ 	"github.com/cosmos/cosmos-sdk/x/gov"
+-	govclient "github.com/cosmos/cosmos-sdk/x/gov/client"
+ 	govkeeper "github.com/cosmos/cosmos-sdk/x/gov/keeper"
+ 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+ 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+ 	"github.com/cosmos/cosmos-sdk/x/mint"
+ 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
+-	"github.com/cosmos/cosmos-sdk/x/params"
+-	paramsclient "github.com/cosmos/cosmos-sdk/x/params/client"
+-	paramstypes "github.com/cosmos/cosmos-sdk/x/params/types"
+ 	"github.com/cosmos/cosmos-sdk/x/slashing"
+ 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
+ 	"github.com/cosmos/cosmos-sdk/x/staking"
+@@ -81,10 +77,7 @@ var moduleBasics = module.NewBasicManager(
+ 	staking.AppModuleBasic{},
+ 	mint.AppModuleBasic{},
+ 	distribution.AppModuleBasic{},
+-	gov.NewAppModuleBasic([]govclient.ProposalHandler{
+-		paramsclient.ProposalHandler,
+-	}),
+-	params.AppModuleBasic{},
++	gov.NewAppModuleBasic(nil),
+ 	slashing.AppModuleBasic{},
+ 	ibc.AppModuleBasic{},
+ 	upgrade.AppModuleBasic{},
+@@ -219,7 +212,7 @@ func createTestInput(
+ 	keys := storetypes.NewKVStoreKeys(
+ 		authtypes.StoreKey, banktypes.StoreKey, stakingtypes.StoreKey,
+ 		minttypes.StoreKey, distributiontypes.StoreKey, slashingtypes.StoreKey,
+-		govtypes.StoreKey, paramstypes.StoreKey, ibcexported.StoreKey, upgradetypes.StoreKey,
++		govtypes.StoreKey, ibcexported.StoreKey, upgradetypes.StoreKey,
+ 		evidencetypes.StoreKey, ibctransfertypes.StoreKey,
+ 		feegrant.StoreKey, authzkeeper.StoreKey,
+ 		types.StoreKey,
+@@ -229,11 +222,6 @@ func createTestInput(
+ 	for _, v := range keys {
+ 		ms.MountStoreWithDB(v, storetypes.StoreTypeIAVL, db)
+ 	}
+-	tkeys := storetypes.NewTransientStoreKeys(paramstypes.TStoreKey)
+-	for _, v := range tkeys {
+-		ms.MountStoreWithDB(v, storetypes.StoreTypeTransient, db)
+-	}
+-
+ 	require.NoError(t, ms.LoadLatestVersion())
+ 
+ 	ctx := sdk.NewContext(ms, tmproto.Header{
+@@ -246,14 +234,15 @@ func createTestInput(
+ 	appCodec := encodingConfig.Codec
+ 
+ 	maccPerms := map[string][]string{ // module account permissions
+-		authtypes.FeeCollectorName:     nil,
+-		distributiontypes.ModuleName:   nil,
+-		minttypes.ModuleName:           {authtypes.Minter},
+-		stakingtypes.BondedPoolName:    {authtypes.Burner, authtypes.Staking},
+-		stakingtypes.NotBondedPoolName: {authtypes.Burner, authtypes.Staking},
+-		govtypes.ModuleName:            {authtypes.Burner},
+-		ibctransfertypes.ModuleName:    {authtypes.Minter, authtypes.Burner},
+-		types.ModuleName:               {authtypes.Burner},
++		authtypes.FeeCollectorName:          nil,
++		distributiontypes.ModuleName:        nil,
++		minttypes.ModuleName:                {authtypes.Minter},
++		stakingtypes.KeyRotationFeePoolName: {authtypes.Burner},
++		stakingtypes.BondedPoolName:         {authtypes.Burner, authtypes.Staking},
++		stakingtypes.NotBondedPoolName:      {authtypes.Burner, authtypes.Staking},
++		govtypes.ModuleName:                 {authtypes.Burner},
++		ibctransfertypes.ModuleName:         {authtypes.Minter, authtypes.Burner},
++		types.ModuleName:                    {authtypes.Burner},
+ 	}
+ 
+ 	accountKeeper := authkeeper.NewAccountKeeper(
+@@ -376,10 +365,10 @@ func createTestInput(
+ 	require.NoError(t, govKeeper.Params.Set(ctx, govv1.DefaultParams()))
+ 
+ 	am := module.NewManager( // minimal module set that we use for message/ query tests
+-		bank.NewAppModule(appCodec, bankKeeper, accountKeeper, nil),
+-		staking.NewAppModule(appCodec, stakingKeeper, accountKeeper, bankKeeper, nil),
+-		distribution.NewAppModule(appCodec, distKeeper, accountKeeper, bankKeeper, stakingKeeper, nil),
+-		gov.NewAppModule(appCodec, govKeeper, accountKeeper, bankKeeper, nil),
++		bank.NewAppModule(appCodec, bankKeeper, accountKeeper),
++		staking.NewAppModule(appCodec, stakingKeeper, accountKeeper, bankKeeper),
++		distribution.NewAppModule(appCodec, distKeeper, accountKeeper, bankKeeper, stakingKeeper),
++		gov.NewAppModule(appCodec, govKeeper, accountKeeper, bankKeeper),
+ 	)
+ 	am.RegisterServices(module.NewConfigurator(appCodec, msgRouter, querier)) //nolint:errcheck
+ 	types.RegisterMsgServer(msgRouter, NewMsgServerImpl(&keeper))
+diff --git a/x/wasm/migrations/v1/store_test.go b/x/wasm/migrations/v1/store_test.go
+index d85ff8f..4f1abc5 100644
+--- a/x/wasm/migrations/v1/store_test.go
++++ b/x/wasm/migrations/v1/store_test.go
+@@ -57,7 +57,7 @@ func TestMigrate1To2(t *testing.T) {
+ 	ctx.KVStore(keepers.WasmStoreKey).Delete(types.GetContractByCreatorSecondaryIndexKey(creator, info3.Created.Bytes(), gotContractAddr3))
+ 
+ 	// migrator
+-	err = keeper.NewMigrator(*wasmKeeper, nil).Migrate1to2(ctx)
++	err = keeper.NewMigrator(*wasmKeeper).Migrate1to2(ctx)
+ 	require.NoError(t, err)
+ 
+ 	// check new store
+diff --git a/x/wasm/migrations/v3/store_test.go b/x/wasm/migrations/v3/store_test.go
+index b754599..fcec90e 100644
+--- a/x/wasm/migrations/v3/store_test.go
++++ b/x/wasm/migrations/v3/store_test.go
+@@ -104,7 +104,7 @@ func TestMigrate3To4(t *testing.T) {
+ 	store.Set(types.ParamsKey, bz)
+ 
+ 	// when
+-	err = keeper.NewMigrator(*wasmKeeper, nil).Migrate3to4(ctx)
++	err = keeper.NewMigrator(*wasmKeeper).Migrate3to4(ctx)
+ 
+ 	// then
+ 	require.NoError(t, err)
+diff --git a/x/wasm/module.go b/x/wasm/module.go
+index 88cf2b6..8f78ab4 100644
+--- a/x/wasm/module.go
++++ b/x/wasm/module.go
+@@ -27,7 +27,6 @@ import (
+ 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
+ 
+ 	"github.com/CosmWasm/wasmd/x/wasm/client/cli"
+-	"github.com/CosmWasm/wasmd/x/wasm/exported"
+ 	"github.com/CosmWasm/wasmd/x/wasm/keeper"
+ 	"github.com/CosmWasm/wasmd/x/wasm/simulation"
+ 	"github.com/CosmWasm/wasmd/x/wasm/types"
+@@ -110,8 +109,6 @@ type AppModule struct {
+ 	accountKeeper      types.AccountKeeper // for simulation
+ 	bankKeeper         simulation.BankKeeper
+ 	router             keeper.MessageRouter
+-	// legacySubspace is used solely for migration of x/params managed parameters
+-	legacySubspace exported.Subspace
+ }
+ 
+ // NewAppModule creates a new AppModule object
+@@ -122,7 +119,6 @@ func NewAppModule(
+ 	ak types.AccountKeeper,
+ 	bk simulation.BankKeeper,
+ 	router *baseapp.MsgServiceRouter,
+-	ss exported.Subspace,
+ ) AppModule {
+ 	return AppModule{
+ 		AppModuleBasic:     AppModuleBasic{},
+@@ -132,7 +128,6 @@ func NewAppModule(
+ 		accountKeeper:      ak,
+ 		bankKeeper:         bk,
+ 		router:             router,
+-		legacySubspace:     ss,
+ 	}
+ }
+ 
+@@ -153,20 +148,14 @@ func (AppModule) ConsensusVersion() uint64 { return 4 }
+ func (am AppModule) RegisterServices(cfg module.Configurator) {
+ 	types.RegisterMsgServer(cfg.MsgServer(), keeper.NewMsgServerImpl(am.keeper))
+ 	types.RegisterQueryServer(cfg.QueryServer(), keeper.Querier(am.keeper))
+-
+-	m := keeper.NewMigrator(*am.keeper, am.legacySubspace)
+-	err := cfg.RegisterMigration(types.ModuleName, 1, m.Migrate1to2)
+-	if err != nil {
++	m := keeper.NewMigrator(*am.keeper)
++	if err := cfg.RegisterMigration(types.ModuleName, 1, m.Migrate1to2); err != nil {
+ 		panic(err)
+ 	}
+-	err = cfg.RegisterMigration(types.ModuleName, 2, m.Migrate2to3)
+-	if err != nil {
+-		panic(err)
+-	}
+-	err = cfg.RegisterMigration(types.ModuleName, 3, m.Migrate3to4)
+-	if err != nil {
++	if err := cfg.RegisterMigration(types.ModuleName, 3, m.Migrate3to4); err != nil {
+ 		panic(err)
+ 	}
++
+ }
+ 
+ // RegisterInvariants registers the wasm module invariants.

@@ -197,7 +197,6 @@ const (
 	QueryConnectionConsensusState              = "/ibc.core.connection.v1.Query/ConnectionConsensusState"
 	QueryConnectionParams                      = "/ibc.core.connection.v1.Query/ConnectionParams"
 	QueryConnections                           = "/ibc.core.connection.v1.Query/Connections"
-	QueryICQParams                             = "/icq.v1.Query/Params"
 	QueryDeployerFeeShares                     = "/juno.feeshare.v1.Query/DeployerFeeShares"
 	QueryFeeShare                              = "/juno.feeshare.v1.Query/FeeShare"
 	QueryFeeShares                             = "/juno.feeshare.v1.Query/FeeShares"
@@ -234,7 +233,10 @@ const (
 	Upgrade2_22   = "v2.22"
 	Upgrade2_22_1 = "v2.22.1"
 	Upgrade2_22_2 = "v2.22.2"
+	Upgrade2_23   = "v2.23"
+	Upgrade2_23_2 = "v2.23.2"
+	Upgrade2_23_3 = "v2.23.3"
 
-	// Pisco recovery lock release candidate.
+	// Historical Pisco upgrade.
 	Upgrade2_22_2_rc = "v2.22.2-rc"
 )

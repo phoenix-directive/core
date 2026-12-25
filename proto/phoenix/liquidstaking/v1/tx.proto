@@ -1,0 +1,236 @@
+syntax = "proto3";
+package phoenix.liquidstaking.v1;
+
+import "amino/amino.proto";
+import "cosmos/base/v1beta1/coin.proto";
+import "cosmos/msg/v1/msg.proto";
+import "cosmos_proto/cosmos.proto";
+import "gogoproto/gogo.proto";
+import "phoenix/liquidstaking/v1/liquidstaking.proto";
+
+option go_package = "github.com/terra-money/core/v2/x/liquidstaking/types";
+
+// Msg is the liquid staking transaction service.
+service Msg {
+  option (cosmos.msg.v1.service) = true;
+
+  // Deposit delegates native coins and mints receipt shares in one
+  // transaction.
+  rpc Deposit(MsgDeposit) returns (MsgDepositResponse);
+  // Donate delegates native coins and mints nothing.
+  rpc Donate(MsgDonate) returns (MsgDonateResponse);
+  // Redeem escrows shares into the open exit batch.
+  rpc Redeem(MsgRedeem) returns (MsgRedeemResponse);
+  // CancelRedeem returns shares from the open exit batch.
+  rpc CancelRedeem(MsgCancelRedeem) returns (MsgCancelRedeemResponse);
+  // Claim pays recorded recipients of a claimable batch.
+  rpc Claim(MsgClaim) returns (MsgClaimResponse);
+  // AddValidator adds validators to the roster, each with a weight.
+  rpc AddValidator(MsgAddValidator) returns (MsgAddValidatorResponse);
+  // RemoveValidator takes validators off the roster.
+  rpc RemoveValidator(MsgRemoveValidator) returns (MsgRemoveValidatorResponse);
+  // SetParams switches deposits on or off and configures the first roster.
+  rpc SetParams(MsgSetParams) returns (MsgSetParamsResponse);
+  // SchedulePolicyRevision schedules a whole weight table, with its gates,
+  // for a chosen future epoch.
+  rpc SchedulePolicyRevision(MsgSchedulePolicyRevision) returns (MsgSchedulePolicyRevisionResponse);
+  // UpdateParams replaces the module parameters.
+  rpc UpdateParams(MsgUpdateParams) returns (MsgUpdateParamsResponse);
+
+  // ClearPause lifts the pause after a governance vote, if the invariants pass.
+  rpc ClearPause(MsgClearPause) returns (MsgClearPauseResponse);
+}
+
+// MsgDeposit binds signer, recipient, amount, minimum shares, deadline and
+// operation ID.
+message MsgDeposit {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "liquidstaking/MsgDeposit";
+
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // recipient receives the shares. Empty means the signer.
+  string recipient = 2 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  cosmos.base.v1beta1.Coin amount = 3 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+  string min_shares = 4 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // deadline_height expires at equality: the deposit executes only at a
+  // lower height. Zero means no deadline.
+  int64 deadline_height = 5;
+  // operation_id makes a retry safe: the same request returns the stored
+  // result and different terms under the same ID fail.
+  string operation_id = 6;
+}
+
+// MsgDepositResponse reports the shares issued.
+message MsgDepositResponse {
+  // minted_shares is the amount sent to the recipient.
+  string minted_shares = 1 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+  // locked_shares is the amount kept in module custody by a first deposit.
+  string locked_shares = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgDonate delegates the amount for the benefit of every holder.
+message MsgDonate {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "liquidstaking/MsgDonate";
+
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  cosmos.base.v1beta1.Coin amount = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgDonateResponse is empty.
+message MsgDonateResponse {}
+
+// MsgRedeem queues shares for exit.
+message MsgRedeem {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "liquidstaking/MsgRedeem";
+
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // recipient owns the redemption record. Empty means the signer.
+  string recipient = 2 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string shares = 3 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgRedeemResponse names the batch joined.
+message MsgRedeemResponse {
+  uint64 batch_id = 1;
+}
+
+// MsgCancelRedeem returns queued shares to the record's recipient.
+message MsgCancelRedeem {
+  option (cosmos.msg.v1.signer) = "recipient";
+  option (amino.name) = "liquidstaking/MsgCancelRedeem";
+
+  string recipient = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  string shares = 2 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgCancelRedeemResponse is empty.
+message MsgCancelRedeemResponse {}
+
+// MsgClaim pays the named recipients of one batch. Anyone may send it.
+message MsgClaim {
+  option (cosmos.msg.v1.signer) = "signer";
+  option (amino.name) = "liquidstaking/MsgClaim";
+
+  string signer = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  uint64 batch_id = 2;
+  // recipients to pay. Empty means the signer.
+  repeated string recipients = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
+// MsgClaimResponse reports the total paid by this message.
+message MsgClaimResponse {
+  string paid = 1 [
+    (cosmos_proto.scalar) = "cosmos.Int",
+    (gogoproto.customtype) = "cosmossdk.io/math.Int",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgAddValidator adds one or more validators to the roster. It schedules a
+// policy revision made of the newest roster and the validators named here,
+// for the next epoch, or for the first epoch of the newest scheduled revision
+// if that is later. The stake is then moved toward the new targets by the
+// module's paged redelegation. A validator already on the roster is refused:
+// to change a weight, remove the validator and add it again in one proposal.
+message MsgAddValidator {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgAddValidator";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  repeated ValidatorWeight validators = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgAddValidatorResponse names the revision that was scheduled.
+message MsgAddValidatorResponse {
+  uint64 version = 1;
+  uint64 first_epoch = 2;
+}
+
+// MsgRemoveValidator takes one or more validators off the roster, by the
+// same rule as MsgAddValidator. A removed validator loses its target at that
+// epoch's cutoff and its stake is moved to the others or leaves through
+// exits. The last validator cannot be removed.
+message MsgRemoveValidator {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgRemoveValidator";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  repeated string validators = 2 [(cosmos_proto.scalar) = "cosmos.ValidatorAddressString"];
+}
+
+// MsgRemoveValidatorResponse names the revision that was scheduled.
+message MsgRemoveValidatorResponse {
+  uint64 version = 1;
+  uint64 first_epoch = 2;
+}
+
+// MsgSetParams is governance's switch for deposits, and configures the
+// roster the first time. The module's limits are changed by MsgUpdateParams.
+message MsgSetParams {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgSetParams";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  IssuanceParams params = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgSetParamsResponse is empty.
+message MsgSetParamsResponse {}
+
+// MsgSchedulePolicyRevision schedules a whole weight table, with its
+// commission ceiling, for a chosen future epoch.
+message MsgSchedulePolicyRevision {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgSchedulePolicyRevision";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  PolicyRevision revision = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgSchedulePolicyRevisionResponse is empty.
+message MsgSchedulePolicyRevisionResponse {}
+
+// MsgUpdateParams replaces the parameters.
+message MsgUpdateParams {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgUpdateParams";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  Params params = 2 [(gogoproto.nullable) = false, (amino.dont_omitempty) = true];
+}
+
+// MsgUpdateParamsResponse is empty.
+message MsgUpdateParamsResponse {}
+
+// MsgClearPause lifts the pause. It succeeds only when the invariants pass.
+message MsgClearPause {
+  option (cosmos.msg.v1.signer) = "authority";
+  option (amino.name) = "liquidstaking/MsgClearPause";
+
+  string authority = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
+// MsgClearPauseResponse is empty.
+message MsgClearPauseResponse {}

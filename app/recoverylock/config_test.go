@@ -98,7 +98,7 @@ func TestRecoveryLockStartupManifest(t *testing.T) {
 
 func TestRecoveryLockProductionAddressPolicy(t *testing.T) {
 	const wallet = "terra1uaspcnh3r5etr3szfmgn6ecuum00dm3l7fstvz"
-	const other = "terra1xa3pmdxxudegk9wysvjundsknlaa6frgs864vz"
+	const other = "terra1zsdyv4azfdnuqkrlp3npa705sjdttm9aj5qrvf"
 	require.False(t, blacklist.Blacklist[wallet])
 	require.True(t, blacklist.Blacklist[other])
 

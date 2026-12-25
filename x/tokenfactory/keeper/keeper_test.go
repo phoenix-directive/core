@@ -15,8 +15,8 @@ import (
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 
-	bankkeeper "github.com/cosmos/cosmos-sdk/x/bank/keeper"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	bankkeeper "github.com/terra-money/core/v2/x/bank/keeper"
 
 	math "cosmossdk.io/math"
 
@@ -47,23 +47,26 @@ func (s *KeeperTestSuite) SetupTest() {
 }
 
 func (s *KeeperTestSuite) TestCreateModuleAccount() {
-	// setup new next account number
-	nextAccountNumber := s.App.Keepers.AccountKeeper.NextAccountNumber(s.Ctx)
-
 	// ensure module account was removed
 	s.Ctx = s.App.NewContextLegacy(true, tmproto.Header{Time: time.Now()})
 	tokenfactoryModuleAccount := s.App.Keepers.AccountKeeper.GetAccount(s.Ctx, s.App.Keepers.AccountKeeper.GetModuleAddress(types.ModuleName))
 	s.Require().Nil(tokenfactoryModuleAccount)
 
 	// create module account
+	next, err := s.App.Keepers.AccountKeeper.AccountNumber.Peek(s.Ctx)
+	s.Require().NoError(err)
 	s.App.Keepers.TokenFactoryKeeper.CreateModuleAccount(s.Ctx)
 
 	// check that the module account is now initialized
 	tokenfactoryModuleAccount = s.App.Keepers.AccountKeeper.GetAccount(s.Ctx, s.App.Keepers.AccountKeeper.GetModuleAddress(types.ModuleName))
 	s.Require().NotNil(tokenfactoryModuleAccount)
 
-	// check that the account number of the module account is now initialized correctly
-	s.Require().Equal(nextAccountNumber+1, tokenfactoryModuleAccount.GetAccountNumber())
+	// Terra keeps sequential account numbers: the module account takes the next
+	// one and advances the counter by exactly one.
+	s.Require().Equal(next, tokenfactoryModuleAccount.GetAccountNumber())
+	after, err := s.App.Keepers.AccountKeeper.AccountNumber.Peek(s.Ctx)
+	s.Require().NoError(err)
+	s.Require().Equal(next+1, after)
 }
 
 func (s *KeeperTestSuite) TestBurnFromModuleAccount() {
@@ -81,7 +84,7 @@ func (s *KeeperTestSuite) TestBurnFromModuleAccount() {
 
 	// Gov address
 	govAddr := s.App.Keepers.AccountKeeper.GetModuleAddress("gov")
-	s.App.Keepers.AccountKeeper.SetModuleAccount(s.Ctx, authtypes.NewModuleAccount(authtypes.NewBaseAccount(govAddr, nil, 0, 0), "gov", authtypes.Minter))
+	s.App.Keepers.AccountKeeper.SetModuleAccount(s.Ctx, authtypes.NewModuleAccount(authtypes.NewBaseAccount(govAddr, nil, s.App.Keepers.AccountKeeper.GetModuleAccount(s.Ctx, "gov").GetAccountNumber(), 0), "gov", authtypes.Minter))
 	ma := s.App.Keepers.AccountKeeper.GetAccount(s.Ctx, govAddr)
 	_, ok := ma.(authtypes.ModuleAccountI)
 	s.Require().True(ok)

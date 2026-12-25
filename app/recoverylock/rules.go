@@ -12,7 +12,7 @@ import (
 	distrtypes "github.com/cosmos/cosmos-sdk/x/distribution/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
-	alliancetypes "github.com/terra-money/alliance/x/alliance/types"
+	alliancetypes "github.com/terra-money/core/v2/x/alliance/types"
 
 	"github.com/terra-money/core/v2/app/recoverylock/core"
 )

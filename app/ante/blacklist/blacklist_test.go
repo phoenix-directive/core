@@ -52,8 +52,23 @@ func (testFeeTx) GetMsgs() []sdk.Msg {
 func TestBlacklistDecorator(t *testing.T) {
 	sdk.GetConfig().SetBech32PrefixForAccount("terra", "terrapub")
 	addresses := map[string]string{
-		"victim":   "terra1kvwkvurw4xexw69ef772p95jajnjjjsq6d5uca",
-		"attacker": "terra1agp4wwzgn6fuxqrsqgjvfhvmfqf63ekvn9nvyh",
+		// All additions from the corrected October 21 report must reject signed transactions.
+		"October 21 victim 1":    "terra18qrnsf3ezfpupp2q3kzvdcdes70zes0awn7vzs",
+		"October 21 victim 2":    "terra1lhhuy83tal3mvv7tj06457zdfnjcx977hj58g5",
+		"October 21 victim 3":    "terra1f66y5zw73eazq8h6fj5ys2xaj3nv4txja0qtan",
+		"October 21 victim 4":    "terra10zwy3xhhhacsd9tjqpas6wpfst5ztnetflugfd",
+		"October 21 victim 5":    "terra18322n4kk8sw5x3lp4kaa2wujps83h9gpvftg9x",
+		"October 21 attacker 6":  "terra19djtx5u9lrx26n9x9k6g09qk6rc9a0nr0h3gh6",
+		"October 21 attacker 7":  "terra15xm7vu6htukf92htynx6gaemfxvafsp4gqknk9",
+		"October 21 attacker 8":  "terra1y9e9uu65x2qfdqyjcevrzwnsxldltldq4mesj4",
+		"October 21 attacker 9":  "terra1s6qty8hr0j47s4msscrhf4stukv23pkhz8lzkw",
+		"October 21 attacker 10": "terra1xgcangjrxqpxttzsea0eac59ty07uuvnwh4jgr",
+		"October 21 attacker 11": "terra1andm8a06zarvxgg58yjupmhehl03xc35zrgecy",
+		"October 21 attacker 12": "terra10jgnetp0hguyya92drmm23lmx8lckd85hzyu6r",
+		"October 21 attacker 13": "terra1m842k7xzlfmmgckv63ktc3uylh8zyap6gfz2kj",
+		"October 21 attacker 14": "terra1sfjlvddju0zdp5ce6wuvtw9l4y5lp9swkk3nmn",
+		"victim":                 "terra1kvwkvurw4xexw69ef772p95jajnjjjsq6d5uca",
+		"attacker":               "terra1agp4wwzgn6fuxqrsqgjvfhvmfqf63ekvn9nvyh",
 	}
 	for role, address := range addresses {
 		if !Blacklist[address] {
@@ -216,5 +231,19 @@ func TestBlacklistDecoratorTestChainAddress(t *testing.T) {
 				t.Fatalf("test address was blocked on %s: err=%v, next called=%t", tc.chainID, err, called)
 			}
 		})
+	}
+}
+
+// Upstream v2.23 correction ae4a837 removes all three. The v2.22.2
+// recovery release had only removed the last one from the signer list.
+func TestMisclassifiedSignersRemainRemoved(t *testing.T) {
+	for _, address := range []string{
+		"terra14hwe4te0aeyg7wtatxc6xk2yd420e7zyu076pw",
+		"terra1xa3pmdxxudegk9wysvjundsknlaa6frgs864vz",
+		"terra1uaspcnh3r5etr3szfmgn6ecuum00dm3l7fstvz",
+	} {
+		if Blacklist[address] {
+			t.Errorf("misclassified signer %s was reintroduced", address)
+		}
 	}
 }

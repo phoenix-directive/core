@@ -1,0 +1,8 @@
+0.39.0 0.36.2 reproduced native decoder error
+0.39.0 0.37.0 reproduced native decoder error
+0.39.0 0.38.0 Tendermint37Client 3 ok
+0.39.0 0.39.0 Tendermint37Client 3 ok
+0.38.0+pledge.rpc.comet.0.40.1 0.36.2 Comet38Client 3 ok
+0.38.0+pledge.rpc.comet.0.40.1 0.37.0 Comet38Client 3 ok
+0.38.0+pledge.rpc.comet.0.40.1 0.38.0 Comet38Client 3 ok
+0.38.0+pledge.rpc.comet.0.40.1 0.39.0 Comet38Client 3 ok

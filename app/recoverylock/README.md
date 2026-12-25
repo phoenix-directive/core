@@ -36,8 +36,8 @@ The signer blacklist applies to listed accounts, including transactions with con
 
 ## Manifest
 
-`listed.txt` contains one canonical Terra address per line. `params.json` records the chain ID, recovery address, fee payers, timing, list SHA-256, list count and position exit codes. Set the activation height and Unix expiry to the values approved for the governance software upgrade.
+`listed.txt` contains one canonical Terra address per line. `params.json` records the chain ID, recovery address, fee payers, timing, list SHA-256, list count and position exit codes. The activation height and Unix expiry come from the upstream v2.22.2 release.
 
 A Phoenix-1 node validates the embedded manifest during app construction. It refuses to start if either timing value is `SET_BEFORE_TAG`, `test_values` is true, or any manifest field is invalid. The manifest is unused on other chain IDs.
 
-On `pisco-1`, the same lock rules use `params-pisco-1.json` and `listed-pisco-1.txt` with an empty contract exit catalog. Set the Unix expiry before tagging. Use the Pisco-only upgrade plan name `v2.22.2-rc` and schedule the upgrade at the manifest's `activation_height`. The handler runs module migrations. The embedded manifest controls when the lock applies.
+On `pisco-1`, the same lock rules use `params-pisco-1.json` and `listed-pisco-1.txt` with an empty contract exit catalog. The Pisco-only handler for the previously applied `v2.22.2-rc` plan remains registered for the SDK startup check. The embedded manifest controls when the lock applies.

@@ -1,201 +1,21 @@
 package app
 
 import (
-	ibchookstypes "github.com/cosmos/ibc-apps/modules/ibc-hooks/v8/types"
-	icacontrollertypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
-	ibcfeetypes "github.com/cosmos/ibc-go/v8/modules/apps/29-fee/types"
-	alliancetypes "github.com/terra-money/alliance/x/alliance/types"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
+	ratelimittypes "github.com/cosmos/ibc-go/v11/modules/apps/rate-limiting/types"
 	terraappconfig "github.com/terra-money/core/v2/app/config"
-	v2_10 "github.com/terra-money/core/v2/app/upgrades/v2.10"
-	v2_11 "github.com/terra-money/core/v2/app/upgrades/v2.11"
-	v2_12 "github.com/terra-money/core/v2/app/upgrades/v2.12"
-	v2_13 "github.com/terra-money/core/v2/app/upgrades/v2.13"
-	v2_14 "github.com/terra-money/core/v2/app/upgrades/v2.14"
-	v2_15 "github.com/terra-money/core/v2/app/upgrades/v2.15"
-	v2_16 "github.com/terra-money/core/v2/app/upgrades/v2.16"
-	v2_17 "github.com/terra-money/core/v2/app/upgrades/v2.17"
-	v2_18 "github.com/terra-money/core/v2/app/upgrades/v2.18"
-	v2_19 "github.com/terra-money/core/v2/app/upgrades/v2.19"
-	v2_2_0 "github.com/terra-money/core/v2/app/upgrades/v2.2.0"
-	v2_20 "github.com/terra-money/core/v2/app/upgrades/v2.20"
 	v2_21 "github.com/terra-money/core/v2/app/upgrades/v2.21"
 	v2_22 "github.com/terra-money/core/v2/app/upgrades/v2.22"
 	v2_22_1 "github.com/terra-money/core/v2/app/upgrades/v2.22.1"
 	v2_22_2 "github.com/terra-money/core/v2/app/upgrades/v2.22.2"
-	v2_3_0 "github.com/terra-money/core/v2/app/upgrades/v2.3.0"
-	v2_4 "github.com/terra-money/core/v2/app/upgrades/v2.4"
-	v2_5 "github.com/terra-money/core/v2/app/upgrades/v2.5"
-	v2_6 "github.com/terra-money/core/v2/app/upgrades/v2.6"
-	v2_7 "github.com/terra-money/core/v2/app/upgrades/v2.7"
-	v2_8 "github.com/terra-money/core/v2/app/upgrades/v2.8"
-	v2_9 "github.com/terra-money/core/v2/app/upgrades/v2.9"
-	feesharetypes "github.com/terra-money/core/v2/x/feeshare/types"
-	tokenfactorytypes "github.com/terra-money/core/v2/x/tokenfactory/types"
-
-	storetypes "cosmossdk.io/store/types"
-	upgradetypes "cosmossdk.io/x/upgrade/types"
-	consensusparamtypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
-	crisistypes "github.com/cosmos/cosmos-sdk/x/crisis/types"
-
-	icqtypes "github.com/cosmos/ibc-apps/modules/async-icq/v8/types"
+	v2_23 "github.com/terra-money/core/v2/app/upgrades/v2.23"
+	v2_23_2 "github.com/terra-money/core/v2/app/upgrades/v2.23.2"
+	liquidstakingtypes "github.com/terra-money/core/v2/x/liquidstaking/types"
 )
 
 // RegisterUpgradeHandlers returns upgrade handlers
 func (app *TerraApp) RegisterUpgradeHandlers() {
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_2_0,
-		v2_2_0.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_3_0,
-		v2_3_0.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator(), app.Keepers.TokenFactoryKeeper),
-	)
-	// This is pisco only since an incorrect plan name was used for the upgrade
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_4_rc,
-		v2_4.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_4,
-		v2_4.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_5,
-		v2_5.CreateUpgradeHandler(app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-			app.Keepers.IBCKeeper.ClientKeeper,
-			app.Keepers.ParamsKeeper,
-			app.Keepers.ConsensusParamsKeeper,
-			app.Keepers.ICAControllerKeeper,
-			app.Keepers.AccountKeeper,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_6,
-		v2_6.CreateUpgradeHandler(app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-			app.Keepers.IBCKeeper.ClientKeeper,
-			app.Keepers.AccountKeeper,
-			app.Keepers.FeeShareKeeper,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_7,
-		v2_7.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-			app.Keepers.ICQKeeper,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_8,
-		v2_8.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_9,
-		v2_9.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-			app.Keepers.ICQKeeper,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_10,
-		v2_10.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.GetAppCodec(),
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_11,
-		v2_11.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers.BankKeeper,
-			app.Keepers.TransferKeeper,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_12,
-		v2_12.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_13,
-		v2_13.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-
-		terraappconfig.Upgrade2_14,
-		v2_14.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
-
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-
-		terraappconfig.Upgrade2_15,
-		v2_15.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_16,
-		v2_16.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_17,
-		v2_17.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_18,
-		v2_18.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_19,
-		v2_19.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
-	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-		terraappconfig.Upgrade2_20,
-		v2_20.CreateUpgradeHandler(
-			app.GetModuleManager(),
-			app.GetConfigurator(),
-			app.Keepers,
-		),
-	)
 	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
 		terraappconfig.Upgrade2_21,
 		v2_21.CreateUpgradeHandler(
@@ -220,13 +40,23 @@ func (app *TerraApp) RegisterUpgradeHandlers() {
 		terraappconfig.Upgrade2_22_2,
 		v2_22_2.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
 	)
-	// pisco-1 applied v2.22.2-rc. Its handler stays so pisco-1 nodes pass the upgrade module's startup check.
+	// The SDK checks for the previous on-chain handler at startup.
 	if app.ChainID() == "pisco-1" {
-		app.Keepers.UpgradeKeeper.SetUpgradeHandler(
-			terraappconfig.Upgrade2_22_2_rc,
-			v2_22_2.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()),
-		)
+		app.Keepers.UpgradeKeeper.SetUpgradeHandler(terraappconfig.Upgrade2_22_2_rc,
+			v2_22_2.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator()))
 	}
+	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
+		terraappconfig.Upgrade2_23,
+		v2_23.CreateUpgradeHandler(app.GetModuleManager(), app.GetConfigurator(), app.Keepers),
+	)
+	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
+		terraappconfig.Upgrade2_23_2,
+		v2_23_2.CreateUpgradeHandler(app.GetModuleManager()),
+	)
+	app.Keepers.UpgradeKeeper.SetUpgradeHandler(
+		terraappconfig.Upgrade2_23_3,
+		v2_23_2.CreateUpgradeHandler(app.GetModuleManager()),
+	)
 }
 
 func (app *TerraApp) RegisterUpgradeStores() {
@@ -236,34 +66,10 @@ func (app *TerraApp) RegisterUpgradeStores() {
 	}
 
 	// Add stores for new modules
-	if upgradeInfo.Name == terraappconfig.Upgrade2_3_0 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
+	if upgradeInfo.Name == terraappconfig.Upgrade2_23 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
 		storeUpgrades := storetypes.StoreUpgrades{
-			Added: []string{icacontrollertypes.StoreKey, tokenfactorytypes.StoreKey, ibcfeetypes.StoreKey, ibchookstypes.StoreKey, alliancetypes.StoreKey},
+			Added: []string{ratelimittypes.StoreKey, liquidstakingtypes.StoreKey},
 		}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_5 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{
-			Added: []string{consensusparamtypes.StoreKey, crisistypes.StoreKey, "builder"},
-			// Module intertx removed in v2.5 because it was never used (https://github.com/cosmos/interchain-accounts-demo)
-			// The same functionalities are availablein the interchain-accounts under the path
-			// integration-tests/src/modules/ica/icav1.test.ts
-			Deleted: []string{"intertx"},
-		}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_6 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{Added: []string{feesharetypes.StoreKey}}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_7 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{Added: []string{icqtypes.StoreKey}}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_9 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{Deleted: []string{"builder"}, Added: []string{icqtypes.StoreKey}}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_10 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{}
-		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
-	} else if upgradeInfo.Name == terraappconfig.Upgrade2_11 && !app.Keepers.UpgradeKeeper.IsSkipHeight(upgradeInfo.Height) {
-		storeUpgrades := storetypes.StoreUpgrades{}
 		app.SetStoreLoader(upgradetypes.UpgradeStoreLoader(upgradeInfo.Height, &storeUpgrades))
 	}
 }

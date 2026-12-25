@@ -1,0 +1,38 @@
+syntax = "proto3";
+package phoenix.liquidstaking.v1;
+
+import "gogoproto/gogo.proto";
+import "phoenix/liquidstaking/v1/liquidstaking.proto";
+
+option go_package = "github.com/terra-money/core/v2/x/liquidstaking/types";
+
+// GenesisState is the complete module state.
+message GenesisState {
+  Params params = 1 [(gogoproto.nullable) = false];
+  EpochState epoch = 2 [(gogoproto.nullable) = false];
+  SettlementState settlement = 3 [(gogoproto.nullable) = false];
+  PauseState pause = 4 [(gogoproto.nullable) = false];
+  uint64 open_batch_id = 5;
+  repeated PolicyRevision revisions = 6 [(gogoproto.nullable) = false];
+  repeated Batch batches = 7 [(gogoproto.nullable) = false];
+  repeated RedemptionRecord records = 8 [(gogoproto.nullable) = false];
+  repeated UnbondingEntry entries = 9 [(gogoproto.nullable) = false];
+  repeated CompletionReceipt receipts = 10 [(gogoproto.nullable) = false];
+  repeated Checkpoint checkpoints = 11 [(gogoproto.nullable) = false];
+  repeated BoundaryReport reports = 12 [(gogoproto.nullable) = false];
+  repeated OperationRecord operations = 13 [(gogoproto.nullable) = false];
+  repeated Position positions = 14 [(gogoproto.nullable) = false];
+  Accounting accounting = 15 [(gogoproto.nullable) = false];
+  // slashed lists validators slashed since the last invariant check.
+  repeated string slashed = 16;
+  MovementState movement = 17 [(gogoproto.nullable) = false];
+  repeated ValidatorFlow flows = 18 [(gogoproto.nullable) = false];
+  repeated DepartedEntry departed = 19 [(gogoproto.nullable) = false];
+  repeated ChargedInfraction charged = 20 [(gogoproto.nullable) = false];
+  repeated StakeLock locks = 21 [(gogoproto.nullable) = false];
+  repeated ArrivalEntry arrivals = 22 [(gogoproto.nullable) = false];
+  repeated ArrivalBase arrival_bases = 23 [(gogoproto.nullable) = false];
+  // allocation is the unfinished division of a closed batch, if any. A zero
+  // batch_id means none.
+  Allocation allocation = 24 [(gogoproto.nullable) = false];
+}
