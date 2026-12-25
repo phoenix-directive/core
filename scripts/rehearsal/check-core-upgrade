@@ -9,18 +9,26 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import urlopen
 
+sys.dont_write_bytecode = True
+from rehearsal_tx import check_transaction
+
 args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("--events", type=Path, help="save raw proposal block results for CosmJS replay")
 args.add_argument("baseline", type=Path)
 args.add_argument("candidate", type=Path)
 args.add_argument("--contract", type=Path, help="wasmd queue.wasm fixture (defaults to the candidate source tree)")
+args.add_argument("--cosmjs", type=Path, action="append", default=[],
+                  help="trusted node_modules path for disposable Direct and optional Wasm Amino tests")
+args.add_argument("--grants", action="store_true", help="exercise migrated fee sponsorship through expiry after restart")
 options = args.parse_args()
 old, new = options.baseline.resolve(), options.candidate.resolve()
 chain = "pledgeway-m1-scheduled-fixture"
-height = 46
+height = 60 if options.grants else 46
 contract = options.contract or Path(__file__).resolve().parents[2] / ".deps/wasmd/x/wasm/keeper/testdata/queue.wasm"
 code_checksum = hashlib.sha256(contract.read_bytes()).hexdigest()
 
@@ -100,7 +108,7 @@ def node(binary):
             proc.wait(30)
 
 
-def broadcast(binary, wait, module, *argv, expected_error=None):
+def broadcast(binary, wait, module, *argv, expected_error=None, signer="v"):
     r = json.loads(
         cli(
             binary,
@@ -108,7 +116,7 @@ def broadcast(binary, wait, module, *argv, expected_error=None):
             module,
             *argv,
             "--from",
-            "v",
+            signer,
             "--keyring-backend",
             "test",
             "--node",
@@ -122,16 +130,31 @@ def broadcast(binary, wait, module, *argv, expected_error=None):
             "json",
         )
     )
-    if r["code"]:
-        failure = r["raw_log"]
-    else:
-        tx = wait(lambda: request("tx?hash=0x" + r["txhash"]))
-        failure = tx["tx_result"]["log"] if tx["tx_result"]["code"] else None
-    if expected_error:
-        assert failure and expected_error in failure, (expected_error, failure)
-    elif failure:
-        raise ValueError(failure)
+    tx = check_transaction(r, wait, request, expected_error)
+    if tx is not None and module == "gov" and argv[0] == "submit-proposal":
+        urls = [m["@type"] for m in json.loads(argv[1].read_text())["messages"]]
+        values = [a["value"] for event in tx["tx_result"]["events"]
+                  for a in event["attributes"] if a["key"] == "proposal_messages"]
+        assert values == ["," + ",".join(urls)], (values, urls)
+        assert list(filter(None, values[0].split(","))) == urls
+        block = request("block_results?height=" + tx["height"])
+        if binary == new:
+            events = (block.get("begin_block_events") or []) + (block.get("end_block_events") or [])
+            assert events == (block["finalize_block_events"] or [])
+        if options.events:
+            options.events.mkdir(parents=True, exist_ok=True)
+            label = "baseline" if binary == old else "candidate"
+            (options.events / f"{label}-{len(urls)}.json").write_text(json.dumps({"result": block}))
     return r["txhash"]
+
+
+def account_identity(binary, address):
+    info = query(binary, "auth", "account-info", address)["info"]
+    number = int(info.get("account_number", 0))
+    assert 0 <= number < 2**53, number
+    reverse = query(binary, "auth", "address-by-acc-num", str(number))
+    assert reverse["account_address"] == address, reverse
+    return number, int(info.get("sequence", 0))
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -152,7 +175,20 @@ with tempfile.TemporaryDirectory() as tmp:
     cli(old, "init", "fixture", "--chain-id", chain)
     cli(old, "keys", "add", "v", "--keyring-backend", "test", "--output", "json")
     account = cli(old, "keys", "show", "v", "-a", "--keyring-backend", "test")
+    # The keys predate the upgrade, but these addresses first receive funds
+    # on either side of it. Only creation of the account allocates its ID.
+    wallets = {}
+    for name in ("legacy", "fresh1", "fresh2", "fresh3"):
+        cli(old, "keys", "add", name, "--keyring-backend", "test", "--output", "json")
+        wallets[name] = cli(old, "keys", "show", name, "-a", "--keyring-backend", "test")
+    if options.grants:
+        cli(old, "keys", "add", "sponsor", "--keyring-backend", "test", "--output", "json")
+        sponsor = cli(old, "keys", "show", "sponsor", "-a", "--keyring-backend", "test")
     cli(old, "genesis", "add-genesis-account", account, "300000000uluna")
+    cli(old, "keys", "add", "donor", "--keyring-backend", "test", "--output", "json")
+    donor = cli(old, "keys", "show", "donor", "-a", "--keyring-backend", "test")
+    cli(old, "genesis", "add-genesis-account", donor, "3000uluna",
+        "--vesting-amount", "1000uluna", "--vesting-end-time", "4102444800")
     cli(
         old,
         "genesis",
@@ -191,6 +227,18 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     with node(old) as wait:
         wait(lambda: request("block?height=1"))
+        spendable = query(old, "bank", "spendable-balance", donor, "uluna")["balance"]
+        assert spendable == {"denom": "uluna", "amount": "2000"}
+        broadcast(old, wait, "bank", "send", "v", wallets["legacy"], "100000uluna")
+        broadcast(old, wait, "bank", "send", "legacy", account, "1uluna", signer="legacy")
+        legacy_id, seq = account_identity(old, wallets["legacy"])
+        assert seq == 1
+        if options.grants:
+            broadcast(old, wait, "bank", "send", "v", sponsor, "100000uluna")
+            expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 155))
+            for recipient in (wallets["legacy"], sponsor):
+                broadcast(old, wait, "feegrant", "grant", "v", recipient, "--expiration", expires)
+            broadcast(old, wait, "feegrant", "grant", "sponsor", wallets["legacy"], signer="sponsor")
         denom = f"factory/{account}/upgrade-test"
         broadcast(old, wait, "tokenfactory", "create-denom", "upgrade-test")
         broadcast(old, wait, "tokenfactory", "mint", f"1000000000{denom}")
@@ -224,14 +272,43 @@ with tempfile.TemporaryDirectory() as tmp:
         file.write_text(json.dumps(proposal))
         broadcast(old, wait, "gov", "submit-proposal", file)
         broadcast(old, wait, "gov", "vote", "1", "yes")
+        # An unvoted proposal exercises duplicate URLs without executing either spend.
+        spend = {"@type": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend",
+                 "authority": msg["authority"], "recipient": account,
+                 "amount": [{"denom": "uluna", "amount": "1"}]}
+        file.write_text(json.dumps(dict(proposal, messages=[spend, spend])))
+        broadcast(old, wait, "gov", "submit-proposal", file)
+        before_upgrade = account_identity(old, account)
         wait(lambda: (home / "data/upgrade-info.json").exists())
     with node(new) as wait:
         result = wait(lambda: request(f"block?height={height + 1}"))
         assert int(query(new, "upgrade", "applied", "v2.23")["height"]) == height
+        assert account_identity(new, account) == before_upgrade
+        assert account_identity(new, wallets["legacy"]) == (legacy_id, 1)
+        sponsor_flags = ()
+        if options.grants:
+            module_versions = query(new, "upgrade", "module-versions", "feegrant")["module_versions"]
+            assert len(module_versions) == 1 and int(module_versions[0]["version"]) == 3, module_versions
+            sponsor_flags = ("--fees", "3uluna", "--fee-granter", account)
+        broadcast(new, wait, "bank", "send", "legacy", account, "1uluna", *sponsor_flags, signer="legacy")
+        assert account_identity(new, wallets["legacy"]) == (legacy_id, 2)
+        for name in ("fresh1", "fresh2"):
+            broadcast(new, wait, "bank", "send", "v", wallets[name], "100000uluna")
+        first_id, seq = account_identity(new, wallets["fresh1"])
+        assert first_id > legacy_id and seq == 0
+        assert account_identity(new, wallets["fresh2"]) == (first_id + 1, 0)
+        broadcast(new, wait, "bank", "send", "fresh1", account, "1uluna", signer="fresh1")
+        assert account_identity(new, wallets["fresh1"]) == (first_id, 1)
         assert (
             fees and query(new, "ibc-fee", "channels")["fee_enabled_channels"] == fees
         )
         assert query(new, "interchainquery", "params") == icq
+        assert query(new, "bank", "spendable-balance", donor, "uluna")["balance"] == spendable
+        broadcast(new, wait, "bank", "send", donor, account, "500uluna", signer="donor")
+        assert query(new, "bank", "balance", donor, "uluna")["balance"]["amount"] == "2500"
+        broadcast(new, wait, "vesting", "donate-all-vesting-tokens", signer="donor")
+        assert query(new, "bank", "balance", donor, "uluna")["balance"]["amount"] == "1500"
+        assert query(new, "bank", "spendable-balance", donor, "uluna")["balance"]["amount"] == "1500"
         assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 7}
         assert query(new, "bank", "balance", address, denom)["balance"]["amount"] == "100000000"
         broadcast(new, wait, "tokenfactory", "mint", f"123{denom}")
@@ -239,7 +316,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert supply == {"amount": "1000000123", "denom": denom}
         stored = query(new, "wasm", "code-info", "1")
         assert stored["checksum"].lower() == code_checksum
-        broadcast(new, wait, "wasm", "execute", address, '{"enqueue":{"value":5}}')
+        broadcast(new, wait, "wasm", "execute", address, '{"enqueue":{"value":5}}', signer="fresh1")
+        assert account_identity(new, wallets["fresh1"]) == (first_id, 2)
         assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 12}
         broadcast(new, wait, "wasm", "store", contract)
         assert query(new, "wasm", "code-info", "2")["checksum"].lower() == code_checksum
@@ -266,7 +344,13 @@ with tempfile.TemporaryDirectory() as tmp:
                         title="Schedule the rehearsal policy", summary="Target the fixture validator")
         file.write_text(json.dumps(proposal))
         broadcast(new, wait, "gov", "submit-proposal", file)
-        broadcast(new, wait, "gov", "vote", "2", "yes")
+        broadcast(new, wait, "gov", "vote", "3", "yes")
+        # An unvoted proposal exercises duplicate URLs without executing either spend.
+        spend = {"@type": "/cosmos.distribution.v1beta1.MsgCommunityPoolSpend",
+                 "authority": msg["authority"], "recipient": account,
+                 "amount": [{"denom": "uluna", "amount": "1"}]}
+        file.write_text(json.dumps(dict(proposal, messages=[spend, spend])))
+        broadcast(new, wait, "gov", "submit-proposal", file)
         wait(lambda: query(new, "liquidstaking", "policy").get("scheduled"))
         wait(lambda: (query(new, "liquidstaking", "policy").get("active") or {}).get("version") == "1")
 
@@ -299,7 +383,18 @@ with tempfile.TemporaryDirectory() as tmp:
         steps = query(new, "liquidstaking", "epoch")["last_report"]["steps"]
         assert [s["step"] for s in steps] == ["settle", "retarget", "close", "plan"] and all(s.get("ok") for s in steps), steps
     with node(new) as wait:
-        wait(lambda: request("status"))
+        # BaseApp initializes CheckTx with an empty header on restart.
+        # Verify writer readiness before sending, even if reads already work.
+        initial = int(wait(lambda: request("status"))["sync_info"]["latest_block_height"])
+        def ready():
+            sync = request("status")["sync_info"]
+            return not sync["catching_up"] and int(sync["latest_block_height"]) > initial
+        wait(ready)
+        assert account_identity(new, wallets["fresh1"]) == (first_id, 2)
+        broadcast(new, wait, "bank", "send", "fresh1", wallets["fresh3"], "1uluna", signer="fresh1")
+        assert account_identity(new, wallets["fresh1"]) == (first_id, 3)
+        third_id, seq = account_identity(new, wallets["fresh3"])
+        assert third_id > first_id + 1 and seq == 0
         # The restarted node still holds the batch. Its entry matures and the claim pays the proceeds.
         assert query(new, "bank", "balance", account, "uxluna")["balance"] == {"denom": "uxluna", "amount": "1499000"}
         matured = wait(lambda: (lambda b: b["status"] == "BATCH_STATUS_CLAIMABLE" and b)(
@@ -314,10 +409,47 @@ with tempfile.TemporaryDirectory() as tmp:
         assert query(new, "bank", "balance", claims, "uluna")["balance"]["amount"] == "0"
         pool = query(new, "liquidstaking", "pool")
         assert int(pool["backing"]) >= int(pool["supply"]) == 1500000
+        signatures = []
+        for modules in options.cosmjs:
+            version = json.loads((modules / "@cosmjs/stargate/package.json").read_text())["version"]
+            modes = ["direct"]
+            if (modules / "@cosmjs/cosmwasm-stargate").is_dir():
+                modes.append("amino")
+            for mode in modes:
+                command = ["node", Path(__file__).with_name("check-cosmjs.cjs"), modules,
+                           rpc.replace("tcp:", "http:"), account, address, mode]
+                with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as client:
+                    try:
+                        wallet = client.stdout.readline().strip()
+                        assert wallet.startswith("terra1"), (version, mode, wallet)
+                        broadcast(new, wait, "bank", "send", "v", wallet, "100000uluna")
+                        output, _ = client.communicate("funded\n", timeout=120)
+                        assert client.returncode == 0, (version, mode)
+                        record = json.loads(output)
+                        assert account_identity(new, wallet) == (int(record["account"]), 3)
+                        signatures.append(dict(record, version=version))
+                    finally:
+                        if client.poll() is None:
+                            client.kill()
+        assert query(new, "wasm", "contract-state", "smart", address, '{"sum":{}}')["data"] == {"sum": 12 + len(signatures)}
+        if options.grants:
+            # Expiry is processed by EndBlock. Both grants share a deadline.
+            wait(lambda: not query(new, "feegrant", "grants-by-granter", account).get("allowances"))
+            broadcast(new, wait, "bank", "send", "legacy", account, "1uluna", *sponsor_flags,
+                      signer="legacy", expected_error="does not allow to pay fees")
+            assert account_identity(new, wallets["legacy"]) == (legacy_id, 2)
+            broadcast(new, wait, "bank", "send", "legacy", account, "1uluna",
+                      "--fees", "3uluna", "--fee-granter", sponsor, signer="legacy")
+            assert account_identity(new, wallets["legacy"]) == (legacy_id, 3)
         print(
             json.dumps(
                 {
+                    "cosmjs_signatures": signatures,
                     "baseline_version": baseline_version,
+                    "feegrant_v3_expiry_checked": options.grants,
+                    "legacy_account_id": legacy_id,
+                    "fresh_account_ids": [first_id, first_id + 1, third_id],
+                    "fresh_signer_final_sequence": 3,
                     "target_dependencies": expected,
                     "wasm_code_sha256": code_checksum,
                     "wasmvm_version": vm_version,

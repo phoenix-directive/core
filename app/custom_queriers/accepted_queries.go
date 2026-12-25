@@ -12,8 +12,10 @@ import (
 const LiquidStakingPoolPath = "/phoenix.liquidstaking.v1.Query/Pool"
 
 const (
-	LiquidStakingSnapshotPath = "/phoenix.liquidstaking.v1.Query/WasmSnapshot"
-	LiquidStakingPreviewPath  = "/phoenix.liquidstaking.v1.Query/DepositPreview"
+	LiquidStakingRatePath          = "/phoenix.liquidstaking.v1.Query/ExchangeRate"
+	LiquidStakingCommittedRatePath = "/phoenix.liquidstaking.v1.Query/CommittedExchangeRate"
+	LiquidStakingSnapshotPath      = "/phoenix.liquidstaking.v1.Query/WasmSnapshot"
+	LiquidStakingPreviewPath       = "/phoenix.liquidstaking.v1.Query/DepositPreview"
 )
 
 // AcceptedQueries lists the gRPC query paths contracts may call through
@@ -26,8 +28,10 @@ const (
 // upgrade binary.
 func AcceptedQueries() wasmkeeper.AcceptedQueries {
 	return wasmkeeper.AcceptedQueries{
-		LiquidStakingSnapshotPath: func() proto.Message { return &liquidstakingtypes.QueryWasmSnapshotResponse{} },
-		LiquidStakingPreviewPath:  func() proto.Message { return &liquidstakingtypes.QueryDepositPreviewResponse{} },
-		LiquidStakingPoolPath:     func() proto.Message { return &liquidstakingtypes.QueryPoolResponse{} },
+		LiquidStakingRatePath:          func() proto.Message { return &liquidstakingtypes.QueryExchangeRateResponse{} },
+		LiquidStakingCommittedRatePath: func() proto.Message { return &liquidstakingtypes.QueryCommittedExchangeRateResponse{} },
+		LiquidStakingSnapshotPath:      func() proto.Message { return &liquidstakingtypes.QueryWasmSnapshotResponse{} },
+		LiquidStakingPreviewPath:       func() proto.Message { return &liquidstakingtypes.QueryDepositPreviewResponse{} },
+		LiquidStakingPoolPath:          func() proto.Message { return &liquidstakingtypes.QueryPoolResponse{} },
 	}
 }

@@ -40,14 +40,12 @@ func (q queryServer) Pool(goCtx context.Context, _ *types.QueryPoolRequest) (*ty
 		return nil, err
 	}
 	res := &types.QueryPoolResponse{
-		Backing: b.floor, Supply: q.k.Supply(ctx).Amount, Rate: math.LegacyZeroDec(),
+		Backing: b.floor, Supply: q.k.Supply(ctx).Amount,
 		ReceiptDenom: types.ReceiptDenom, BondDenom: denom,
 		DelegatorAddress: q.k.delegator.String(), RewardsAddress: q.k.rewards.String(), ClaimsAddress: q.k.claims.String(),
 		PendingRewards: q.k.bank.GetBalance(ctx, q.k.rewards, denom).Amount,
 	}
-	if res.Supply.IsPositive() {
-		res.Rate = math.LegacyNewDecFromInt(res.Backing).QuoInt(res.Supply)
-	}
+	res.Rate = poolRate(res.Backing, res.Supply)
 	batch, err := q.k.openBatch(ctx)
 	if err != nil {
 		return nil, err

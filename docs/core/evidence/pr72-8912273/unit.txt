@@ -1,0 +1,88 @@
+ok  	github.com/terra-money/core/v2/app	1.294s
+?   	github.com/terra-money/core/v2/app/ante	[no test files]
+ok  	github.com/terra-money/core/v2/app/ante/blacklist	0.670s
+ok  	github.com/terra-money/core/v2/app/capacity	1.141s
+?   	github.com/terra-money/core/v2/app/config	[no test files]
+ok  	github.com/terra-money/core/v2/app/custom_queriers	0.981s
+ok  	github.com/terra-money/core/v2/app/keepers	1.302s
+?   	github.com/terra-money/core/v2/app/params	[no test files]
+?   	github.com/terra-money/core/v2/app/post	[no test files]
+?   	github.com/terra-money/core/v2/app/post/mocks	[no test files]
+ok  	github.com/terra-money/core/v2/app/recoverylock	1.036s
+ok  	github.com/terra-money/core/v2/app/recoverylock/core	0.099s
+ok  	github.com/terra-money/core/v2/app/recoverylock/integration	2.055s
+?   	github.com/terra-money/core/v2/app/rpc	[no test files]
+?   	github.com/terra-money/core/v2/app/test_helpers	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.10	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.11	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.12	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.13	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.14	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.15	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.16	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.17	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.18	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.19	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.20	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.21	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.22	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.22.1	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.22.2	[no test files]
+ok  	github.com/terra-money/core/v2/app/upgrades/v2.23	1.640s
+ok  	github.com/terra-money/core/v2/app/upgrades/v2.23.2	1.436s
+?   	github.com/terra-money/core/v2/app/upgrades/v2.3.0	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.4	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.5	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.6	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.7	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.8	[no test files]
+?   	github.com/terra-money/core/v2/app/upgrades/v2.9	[no test files]
+?   	github.com/terra-money/core/v2/client/docs/statik	[no test files]
+?   	github.com/terra-money/core/v2/cmd/terrad	[no test files]
+ok  	github.com/terra-money/core/v2/custom/bank	0.706s
+?   	github.com/terra-money/core/v2/custom/bank/keeper	[no test files]
+?   	github.com/terra-money/core/v2/custom/bank/types	[no test files]
+?   	github.com/terra-money/core/v2/scripts/rehearsal/equivocate	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/bindings	[no test files]
+ok  	github.com/terra-money/core/v2/x/alliance/bindings/tests	1.374s
+?   	github.com/terra-money/core/v2/x/alliance/bindings/types	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/client	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/client/cli	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/keeper	[no test files]
+ok  	github.com/terra-money/core/v2/x/alliance/keeper/tests	6.242s
+?   	github.com/terra-money/core/v2/x/alliance/migrations/v4	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/migrations/v5	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/migrations/v6	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/migrations/v7	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/tests/simulation	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/testutil	[no test files]
+?   	github.com/terra-money/core/v2/x/alliance/types	[no test files]
+ok  	github.com/terra-money/core/v2/x/alliance/types/tests	0.588s
+?   	github.com/terra-money/core/v2/x/bank	[no test files]
+?   	github.com/terra-money/core/v2/x/bank/keeper	[no test files]
+?   	github.com/terra-money/core/v2/x/bank/types	[no test files]
+?   	github.com/terra-money/core/v2/x/builder/types	[no test files]
+?   	github.com/terra-money/core/v2/x/feeshare	[no test files]
+?   	github.com/terra-money/core/v2/x/feeshare/client/cli	[no test files]
+ok  	github.com/terra-money/core/v2/x/feeshare/keeper	2.796s
+ok  	github.com/terra-money/core/v2/x/feeshare/post	1.595s
+ok  	github.com/terra-money/core/v2/x/feeshare/types	0.746s
+?   	github.com/terra-money/core/v2/x/liquidstaking	[no test files]
+?   	github.com/terra-money/core/v2/x/liquidstaking/client/cli	[no test files]
+ok  	github.com/terra-money/core/v2/x/liquidstaking/keeper	12.035s
+?   	github.com/terra-money/core/v2/x/liquidstaking/types	[no test files]
+?   	github.com/terra-money/core/v2/x/tokenfactory	[no test files]
+ok  	github.com/terra-money/core/v2/x/tokenfactory/bindings	1.626s
+?   	github.com/terra-money/core/v2/x/tokenfactory/bindings/types	[no test files]
+ok  	github.com/terra-money/core/v2/x/tokenfactory/client/cli	1.229s
+?   	github.com/terra-money/core/v2/x/tokenfactory/exported	[no test files]
+ok  	github.com/terra-money/core/v2/x/tokenfactory/keeper	4.033s
+?   	github.com/terra-money/core/v2/x/tokenfactory/migrations/v2	[no test files]
+?   	github.com/terra-money/core/v2/x/tokenfactory/migrations/v3	[no test files]
+?   	github.com/terra-money/core/v2/x/tokenfactory/migrations/v4	[no test files]
+ok  	github.com/terra-money/core/v2/x/tokenfactory/types	0.739s
+?   	github.com/terra-money/core/v2/x/wasm	[no test files]
+ok  	github.com/terra-money/core/v2/x/wasm/keeper	1.070s
+?   	github.com/terra-money/core/v2/x/wasm/post	[no test files]
+?   	github.com/terra-money/core/v2/x/wasm/types	[no test files]

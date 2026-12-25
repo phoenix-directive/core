@@ -140,7 +140,8 @@ func appModules(app *TerraApp, encodingConfig terrappsparams.EncodingConfig, ski
 			encodingConfig.TxConfig,
 		),
 		auth.NewAppModule(app.appCodec, app.Keepers.AccountKeeper, nil),
-		vesting.NewAppModule(app.Keepers.AccountKeeper, app.Keepers.BankKeeper),
+		vesting.NewAppModule(app.Keepers.AccountKeeper, app.Keepers.BankKeeper).
+			WithDonationKeepers(app.Keepers.DistrKeeper, app.Keepers.StakingKeeper),
 		custombankmodule.NewAppModule(app.appCodec, app.Keepers.BankKeeper, app.Keepers.AccountKeeper),
 		crisis.NewAppModule(&app.Keepers.CrisisKeeper, skipGenesisInvariants, app.GetSubspace(crisistypes.ModuleName)),
 		feegrantmodule.NewAppModule(app.appCodec, app.Keepers.AccountKeeper, app.Keepers.BankKeeper, app.Keepers.FeeGrantKeeper, app.interfaceRegistry),

@@ -57,6 +57,13 @@ def prepare(stage):
     terra50 = sources["github.com/phoenix-directive/cosmos-sdk@v0.50.15-terra.0"]
     api53 = sources["cosmossdk.io/api@v0.9.2"]
     overlay(sources["github.com/cosmos/cosmos-sdk@v0.55.2"], sdk)
+    # Terra's pinned v0.53 fork carries Phoenix's donation wire types and
+    # handler. Keep upstream 0.55 account creation, CLI and service wiring
+    # except for the additions in sdk-vesting-donation.patch.
+    for subpath in ("proto/cosmos/vesting/v1beta1/tx.proto",
+                    "x/auth/vesting/types/tx.pb.go", "x/auth/vesting/types/msgs.go",
+                    "x/auth/vesting/types/expected_keepers.go", "x/auth/vesting/msg_server.go"):
+        overlay(terra53 / subpath, sdk / subpath)
     for subpath in ("x/params", "x/crisis", "baseapp/params_legacy.go"):
         overlay(terra53 / subpath, sdk / subpath)
     for module in ("bank", "distribution", "gov", "staking"):
@@ -69,13 +76,15 @@ def prepare(stage):
     # The second patch gives x/liquidstaking's delegator account instant
     # redelegation and bills it in Slash for stake it moved away.
     patch(sdk, "terra-sdk55-legacy", "sdk-v0.55.2-module-stake")
+    patch(sdk, "sdk-vesting-donation", "sdk-legacy-events")
+    patch(sdk, "sdk-account-sequence")
     subprocess.run(["go", "mod", "edit", "-replace=cosmossdk.io/api=./terra-api"],
                    cwd=sdk, env=ENV, check=True)
 
     modules = [
-        ("github.com/cometbft/cometbft@v0.40.1", "comet", ["comet-genesis-reference"]),
+        ("github.com/cometbft/cometbft@v0.40.1", "comet", ["comet-genesis-reference", "comet-legacy-events", "comet-wallet-status"]),
         ("github.com/cosmos/iavl@v1.2.9", "iavl", ["iavl-v1.2.9-pruning"]),
-        ("github.com/CosmWasm/wasmd@v0.70.6", "wasmd", ["wasmd-v0.70.6", "wasmd-fee-version"]),
+        ("github.com/CosmWasm/wasmd@v0.70.6", "wasmd", ["wasmd-v0.70.6", "wasmd-fee-version", "wasmd-build-address"]),
         ("github.com/cosmos/ibc-go/modules/capability@v1.0.1", "capability", ["capability-v1.0.1-sdk55"]),
         ("github.com/cosmos/ibc-go/v11@v11.2.0", "ibc11", ["ibc-v11.2.0-legacy-params"]),
         ("github.com/cosmos/ibc-apps/modules/ibc-hooks/v11@v11.0.0", "ibc-hooks", ["ibc-hooks-v11-store"]),
@@ -85,6 +94,13 @@ def prepare(stage):
     for module, path, patches in modules:
         overlay(sources[module], stage / path)
         patch(stage / path, *patches)
+    # v11 retains the original trace protobuf only for migration. Expose the
+    # same generated type at its declared public path without registering it twice.
+    transfer = stage / "ibc11/modules/apps/transfer"
+    (transfer / "internal/types/denomtrace.pb.go").rename(transfer / "types/denomtrace.pb.go")
+    patch(stage / "ibc11", "ibc-v11-legacy-traces")
+    # Only ibc-go's test simulator needs the SDK 0.55 constructor and fee pool changes.
+    patch(stage / "ibc11", "ibc-v11-simapp-sdk55")
     fee = Path("modules/apps/29-fee")
     overlay(sources["github.com/cosmos/ibc-go/v8@v8.8.0"] / fee, stage / "ibc11" / fee)
     patch(stage / "ibc11" / fee, "ibc-fee-v8-sdk55")

@@ -1,2 +1,5 @@
 client/docs/* linguist-vendored=true
 docs/* linguist-documentation=true
+
+# Unified diffs prefix unchanged lines with a space, including blank lines.
+scripts/deps/*.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

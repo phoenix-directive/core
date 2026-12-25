@@ -1,0 +1,108 @@
+{
+  "cosmjs_signatures": [
+    {
+      "mode": "direct",
+      "account": "18",
+      "hashes": [
+        "51720132B2603EBBB76F20B27DBE1F59E6FE379289DBD28BDF022153D60E8FF4",
+        "08A285A09C90487B056A0763A0976BC6CF4E9E259AE53A6D8B44B83AA7977E73",
+        "BC81A1ABD21623CCF8A2D98C1C4CF8FC881CC24187B64FECDF95ADA268EDCAE1"
+      ],
+      "version": "0.36.2"
+    },
+    {
+      "mode": "amino",
+      "account": "19",
+      "hashes": [
+        "A9A01153577D2D77F306C875641F77D2EE4B6C56A3ED32BF29117269D128E094",
+        "97EA944F06B381505A6D70719A450EE215B0ED7B254E3ABA3569A9436D4902E2",
+        "70EDF4BD6CE554C66500156E02DB547D09E694EBD67DF00107B9D31CAE0616D9"
+      ],
+      "version": "0.36.2"
+    },
+    {
+      "mode": "direct",
+      "account": "20",
+      "hashes": [
+        "C15A501FD53A7B1DE1D3BEF757ECECE7813245EDD0E88DA7736C20FC49CFD967",
+        "B0B920A143D88D3A537AB2D8E817A74C002F1848C45E2450693779498EC4C558",
+        "DC17CF68F70BB8FDB47892E199A7B15745AFF0E6267CB963BDE228EEB7E2222F"
+      ],
+      "version": "0.38.1"
+    },
+    {
+      "mode": "amino",
+      "account": "21",
+      "hashes": [
+        "E18790D14855D612B90A850283547B072828CA43C9878D77DD9E924C07671994",
+        "245E5B0BDD3A2DD4343E59D811B7CD041FF5BC951524E763B3021F98BC1A7844",
+        "55A58DD0D2E13F412C5E4A2DF1839F6CA29338832BE01AC0B2C6B0CABDF30AAA"
+      ],
+      "version": "0.38.1"
+    },
+    {
+      "mode": "direct",
+      "account": "22",
+      "hashes": [
+        "B3E9CD9F1E1946A327AFF4BCF1BAFE1829E205E54D4F7C8F8AA020E05E8390F9",
+        "36A394DB5F184BFF184163F54169D3DD2397A34F183BD3D6B9696B34D571113B",
+        "047383DD914FD8FA39231AB65E3CB9C3D8530905600248FB933ACF1B9FF0EE76"
+      ],
+      "version": "0.39.0"
+    }
+  ],
+  "baseline_version": "v2.22.2",
+  "feegrant_v3_expiry_checked": true,
+  "legacy_account_id": 9,
+  "fresh_account_ids": [
+    15,
+    16,
+    17
+  ],
+  "fresh_signer_final_sequence": 3,
+  "target_dependencies": {
+    "github.com/cosmos/cosmos-sdk": "v0.55.2",
+    "github.com/cometbft/cometbft": "v0.40.1",
+    "github.com/CosmWasm/wasmd": "v0.70.6",
+    "github.com/CosmWasm/wasmvm/v3": "v3.0.10"
+  },
+  "wasm_code_sha256": "d295949f3bb25df065a5c31b76026a19a21e8e7fd1366cd9f495a0ee2b9f00cb",
+  "wasmvm_version": "3.0.10",
+  "tokenfactory_supply_after_mint": "1000000123",
+  "wasm_sum_before_upgrade": 7,
+  "wasm_sum_after_execution": 12,
+  "applied_height": 60,
+  "post_upgrade_height": 61,
+  "block_hash": "2A0098E8A4B8B62B7EBDFF832E86AAB820C6A1161B456F090B8C8AB280C79C67",
+  "fee_channels": [
+    {
+      "port_id": "icahost",
+      "channel_id": "channel-7"
+    }
+  ],
+  "retained_icq_params": true,
+  "rate_limits": {
+    "rate_limits": []
+  },
+  "xluna_deposit_tx": "251CA400756E5D1FFA1BE7594B8BFEFB31D5A5B51B2987F494FAAB24EA828327",
+  "xluna_receipt": {
+    "denom": "uxluna",
+    "amount": "1999000"
+  },
+  "delegated": {
+    "denom": "uluna",
+    "amount": "2000000"
+  },
+  "xluna_exit_batch": {
+    "id": "1",
+    "shares": "500000",
+    "principal": "500000",
+    "proceeds": "500000"
+  },
+  "xluna_claim_paid": 500000,
+  "xluna_pool": {
+    "backing": "1500000",
+    "supply": "1500000",
+    "rate": "1.000000000000000000"
+  }
+}

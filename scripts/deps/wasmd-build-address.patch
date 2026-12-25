@@ -1,0 +1,68 @@
+--- a/x/wasm/keeper/querier.go
++++ b/x/wasm/keeper/querier.go
+@@ -5,7 +5,6 @@
+ 	"encoding/binary"
+ 	"encoding/hex"
+ 	"encoding/json"
+-	"fmt"
+ 	"runtime/debug"
+ 
+ 	"google.golang.org/grpc/codes"
+@@ -466,19 +466,19 @@
+ 		return nil, status.Error(codes.InvalidArgument, "empty request")
+ 	}
+ 	codeHash, err := hex.DecodeString(req.CodeHash)
+-	if err != nil {
+-		return nil, fmt.Errorf("invalid code hash: %w", err)
++	if err != nil || len(codeHash) != 32 {
++		return nil, status.Error(codes.InvalidArgument, "expected 32-byte hex code hash")
+ 	}
+ 	creator, err := sdk.AccAddressFromBech32(req.CreatorAddress)
+ 	if err != nil {
+-		return nil, fmt.Errorf("invalid creator address: %w", err)
++		return nil, status.Error(codes.InvalidArgument, "invalid creator address")
+ 	}
+ 	salt, err := hex.DecodeString(req.Salt)
+ 	if err != nil {
+-		return nil, fmt.Errorf("invalid salt: %w", err)
+-	}
+-	if len(salt) == 0 {
+-		return nil, status.Error(codes.InvalidArgument, "empty salt")
++		return nil, status.Error(codes.InvalidArgument, "invalid salt")
++	}
++	if err := types.ValidateSalt(salt); err != nil {
++		return nil, status.Error(codes.InvalidArgument, "invalid salt length")
+ 	}
+ 
+ 	if req.InitArgs == nil {
+@@ -488,7 +488,7 @@
+ 	}
+ 	initMsg := types.RawContractMessage(req.InitArgs)
+ 	if err := initMsg.ValidateBasic(); err != nil {
+-		return nil, err
++		return nil, status.Error(codes.InvalidArgument, "invalid init args")
+ 	}
+ 	return &types.QueryBuildAddressResponse{
+ 		Address: BuildContractAddressPredictable(codeHash, creator, salt, initMsg).String(),
+diff --git a/x/wasm/keeper/querier_test.go b/x/wasm/keeper/querier_test.go
+index 134576e..9ef232e 100644
+--- a/x/wasm/keeper/querier_test.go
++++ b/x/wasm/keeper/querier_test.go
+@@ -1167,7 +1167,7 @@ func TestQueryBuildAddress(t *testing.T) {
+ 				Salt:           "61",
+ 				InitArgs:       nil,
+ 			},
+-			expErr: fmt.Errorf("invalid code hash"),
++			expErr: fmt.Errorf("expected 32-byte hex code hash"),
+ 		},
+ 		"invalid creator address": {
+ 			src: &types.QueryBuildAddressRequest{
+@@ -1194,7 +1194,7 @@ func TestQueryBuildAddress(t *testing.T) {
+ 				Salt:           "",
+ 				InitArgs:       nil,
+ 			},
+-			expErr: status.Error(codes.InvalidArgument, "empty salt"),
++			expErr: status.Error(codes.InvalidArgument, "invalid salt length"),
+ 		},
+ 		"invalid init args": {
+ 			src: &types.QueryBuildAddressRequest{

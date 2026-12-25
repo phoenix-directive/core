@@ -1,0 +1,23 @@
+=== RUN   TestBlockCapacity
+    block_test.go:56: Go=go1.27.5 platform=darwin/arm64 GOMAXPROCS=3
+    block_test.go:60: cache=false restart=false mempool=mempool.NoOpMempool max_bytes=200000 max_gas=100000000
+    block_test.go:60: boundary=47 elapsed=26.685125ms end=1.380334ms
+    block_test.go:60: mean post-commit Wasm live rate query=702.393µs
+    block_test.go:133: steady blocks=30 tx/block=10 bytes/block=3466 wanted/block=10000000 used/block=980508 mean_end=346.441µs p50=3.638917ms p95=4.991ms p99=5.145167ms app_tps=2610
+    block_test.go:133: saturated blocks=30 tx/block=100 bytes/block=34700 wanted/block=100000000 used/block=9809358 mean_end=389.279µs p50=25.596583ms p95=28.055666ms p99=28.433208ms app_tps=3906
+    block_test.go:60: height=62 hash=449489F510A29C923C56D1FD43A94A7147F718BD6427242E61100115C1C2115B
+    block_test.go:61: cache=true restart=false mempool=mempool.NoOpMempool max_bytes=200000 max_gas=100000000
+    block_test.go:61: boundary=47 elapsed=26.332625ms end=2.363458ms
+    block_test.go:61: mean post-commit Wasm live rate query=390.591µs
+    block_test.go:133: steady blocks=30 tx/block=10 bytes/block=3466 wanted/block=10000000 used/block=980508 mean_end=336.512µs p50=3.521083ms p95=5.251333ms p99=5.532291ms app_tps=2719
+    block_test.go:133: saturated blocks=30 tx/block=100 bytes/block=34700 wanted/block=100000000 used/block=9809358 mean_end=487.661µs p50=24.675875ms p95=27.271209ms p99=27.293292ms app_tps=4000
+    block_test.go:61: height=62 hash=DFC68FAAE41C1589BF9E45F813B79770D9D954EE0F0C88CD29B10C63CA48B3E9
+    block_test.go:62: cache=true restart=true mempool=mempool.NoOpMempool max_bytes=200000 max_gas=100000000
+    block_test.go:62: boundary=47 elapsed=24.93875ms end=1.293292ms
+    block_test.go:62: mean post-commit Wasm live rate query=368.388µs
+    block_test.go:133: steady blocks=30 tx/block=10 bytes/block=3466 wanted/block=10000000 used/block=980508 mean_end=321.58µs p50=3.405584ms p95=4.672875ms p99=5.037458ms app_tps=2855
+    block_test.go:133: saturated blocks=30 tx/block=100 bytes/block=34700 wanted/block=100000000 used/block=9809358 mean_end=462.294µs p50=23.462834ms p95=25.740125ms p99=25.990166ms app_tps=4172
+    block_test.go:62: height=62 hash=DFC68FAAE41C1589BF9E45F813B79770D9D954EE0F0C88CD29B10C63CA48B3E9
+--- PASS: TestBlockCapacity (4.02s)
+PASS
+ok  	github.com/terra-money/core/v2/app/capacity	4.950s

@@ -1,0 +1,8 @@
+0.38.1 0 Direct and Amino round trip
+0.38.1 9007199254740991 Direct and Amino round trip
+0.38.1 9007199254740993 unsupported number input
+0.38.1 18446744073709551615 unsupported number input
+0.39.0 0 Direct and Amino round trip
+0.39.0 9007199254740991 Direct and Amino round trip
+0.39.0 9007199254740993 Direct and Amino round trip
+0.39.0 18446744073709551615 Direct and Amino round trip

@@ -13,7 +13,9 @@ Pledge is a Phoenix-derived Cosmos chain. This repository contains the applicati
 
 ## Build and install v2.23
 
-RC7 includes [upstream v2.22.2](https://github.com/phoenix-directive/core/commit/f139910ef3d960be2cc18130f941a04625572623), including the released Phoenix and Pisco recovery manifests.
+RC8 includes [upstream v2.22.2](https://github.com/phoenix-directive/core/commit/f139910ef3d960be2cc18130f941a04625572623), including the released Phoenix and Pisco recovery manifests.
+
+Upgrade directly from v2.22.2. Rebuild disposable RC7 networks from the baseline before upgrading. See the [compatibility notes](docs/core/phoenix-compatibility.md) and [local rehearsal results](docs/core/phoenix-rehearsal-results.md).
 
 This is the development candidate for the scheduled `v2.23` upgrade. It runs the existing v2.22.2 feature set on Cosmos SDK 0.55.2, CometBFT 0.40.1, IBC-Go 11.2.0, wasmd 0.70.6 and wasmvm 3.0.10. It retains ICS-29 fee middleware, async ICQ and capabilities, adds governance-controlled IBC transfer rate limiting, and uses Ed25519 consensus.
 
@@ -28,7 +30,7 @@ make install PREFIX="$HOME/.local/pledge-v223"
 "$HOME/.local/pledge-v223/bin/pledged" version
 ```
 
-Expected version: `v2.23.3-rc7`. For a local build, run `make build` and use `build/pledged`. The branded CLI defaults to `~/.pledged`. For an existing `terrad` service, `make network-daemon` builds `build/terrad` with the original CLI and home layout. Use a separate clone, installation prefix and node home per network.
+Expected version: `v2.23.3-rc8`. For a local build, run `make build` and use `build/pledged`. The branded CLI defaults to `~/.pledged`. For an existing `terrad` service, `make network-daemon` builds `build/terrad` with the original CLI and home layout. Use a separate clone, installation prefix and node home per network.
 
 ## Exercise the core upgrade
 

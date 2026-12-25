@@ -190,6 +190,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 		send(vault),
 	})
 	rejected = append(rejected, sign(wrapAuthz(&mixed, 2), nil, otherKey))
+	rejected = append(rejected, sign(wrapAuthz(vestingtypes.NewMsgDonateAllVestingTokens(listed), 1), nil, otherKey))
 	wrappedBurn := &tokenfactorytypes.MsgBurn{Sender: other.String(), Amount: sdk.NewInt64Coin(config.BondDenom, 1), BurnFromAddress: listed.String()}
 	rejected = append(rejected, sign(wrapAuthz(wrappedBurn, 3), nil, otherKey))
 	wrappedAllowance := &wasmtypes.MsgExecuteContract{Sender: other.String(), Contract: vault.String(),
@@ -244,6 +245,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 		&feesharetypes.MsgRegisterFeeShare{DeployerAddress: wallet, ContractAddress: recipient, WithdrawerAddress: recipient},
 		&feesharetypes.MsgUpdateFeeShare{DeployerAddress: wallet, ContractAddress: recipient, WithdrawerAddress: recipient},
 		&crisistypes.MsgVerifyInvariant{Sender: wallet, InvariantModuleName: "bank", InvariantRoute: "total-supply"},
+		vestingtypes.NewMsgDonateAllVestingTokens(listed),
 		&vestingtypes.MsgCreateVestingAccount{FromAddress: wallet, ToAddress: vault.String(), Amount: allowedCoins, EndTime: expiry.Unix()},
 		&vestingtypes.MsgCreatePermanentLockedAccount{FromAddress: wallet, ToAddress: vault.String(), Amount: allowedCoins},
 		&vestingtypes.MsgCreatePeriodicVestingAccount{FromAddress: wallet, ToAddress: vault.String(), StartTime: start.Unix(),
@@ -276,6 +278,7 @@ func testRecoveryLockSignedTransactions(t *testing.T, chainID string) {
 	}
 	require.Equal(t, before, balance(listed))
 
+	checkVestingDonation(t, chain, stateCtx().WithBlockTime(start.Add(2*time.Second)), other, sdk.ValAddress(val.Address))
 	checkPacketDispatch(t, chain, stateCtx().WithBlockTime(start.Add(2*time.Second)), listed, vault, other)
 
 	revoke := &authz.MsgRevoke{Granter: listed.String(), Grantee: other.String(), MsgTypeUrl: sdk.MsgTypeURL(&banktypes.MsgSend{})}

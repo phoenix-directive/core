@@ -1,0 +1,9 @@
+voted 1
+voted 2
+voted 3
+voted 4
+legacy auth PROPOSAL_STATUS_FAILED invalid ML-DSA-65 signature verification cost: 0
+legacy staking PROPOSAL_STATUS_FAILED invalid denom:
+legacy mint PROPOSAL_STATUS_PASSED None
+voted 5
+[{"@type": "/cosmos.auth.v1beta1.MsgUpdateParams", "authority": "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n", "params": {"max_memo_characters": "258", "tx_sig_limit": "7", "tx_size_cost_per_byte": "10", "sig_verify_cost_ed25519": "590", "sig_verify_cost_secp256k1": "1000", "sig_verify_cost_mldsa65": "750"}}, {"@type": "/cosmos.staking.v1beta1.MsgUpdateParams", "authority": "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n", "params": {"unbonding_time": "504h0m0s", "max_validators": 152, "max_entries": 7, "historical_entries": 10000, "bond_denom": "uluna", "min_commission_rate": "0.000000000000000000", "key_rotation_fee": {"denom": "uluna", "amount": "1000000"}}}, {"@type": "/cosmos.mint.v1beta1.MsgUpdateParams", "authority": "terra10d07y265gmmuvt4z0w9aw880jnsr700juxf95n", "params": {"mint_denom": "uluna", "inflation_rate_change": "0.130000000000000000", "inflation_max": "0.200000000000000000", "inflation_min": "0.070000000000000000", "goal_bonded": "0.670000000000000000", "blocks_per_year": "6311522", "max_supply": "0"}}]

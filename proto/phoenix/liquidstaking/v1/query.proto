@@ -70,6 +70,14 @@ service Query {
   rpc Arrivals(QueryArrivalsRequest) returns (QueryArrivalsResponse) {
     option (google.api.http).get = "/phoenix/liquidstaking/v1/arrivals/{validator}";
   }
+  // ExchangeRate returns the live Pool rate in the caller's current state.
+  rpc ExchangeRate(QueryExchangeRateRequest) returns (QueryExchangeRateResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/exchange_rate";
+  }
+  // CommittedExchangeRate reads the most recent successful end-block quote.
+  rpc CommittedExchangeRate(QueryCommittedExchangeRateRequest) returns (QueryCommittedExchangeRateResponse) {
+    option (google.api.http).get = "/phoenix/liquidstaking/v1/committed_exchange_rate";
+  }
 }
 
 // QueryParamsRequest is the request for Query/Params.
@@ -377,4 +385,27 @@ message QueryDepositPreviewResponse {
   // before the deposit is delegated, and S is supply before the mint. Computed
   // before E is rounded. Empty on refusal.
   string rate_ceil_bps = 8;
+}
+
+// QueryExchangeRateRequest is the request for Query/ExchangeRate.
+message QueryExchangeRateRequest {}
+
+// QueryExchangeRateResponse quotes the current state, including intra-block changes.
+message QueryExchangeRateResponse {
+  // LUNA per xLUNA, 18 decimal places, zero for zero supply. Uses Pool's
+  // summed per-validator floors. This is not a deposit quote.
+  string rate = 1;
+  int64 height = 2;
+}
+
+// QueryCommittedExchangeRateRequest is the request for Query/CommittedExchangeRate.
+message QueryCommittedExchangeRateRequest {}
+
+// QueryCommittedExchangeRateResponse is the last successful end-block observation.
+// Consumers must check its height. Before the first refresh the query returns
+// NotFound. A failed refresh never advances the height.
+message QueryCommittedExchangeRateResponse {
+  // Same decimal string and rounding as ExchangeRate, in JSON and protobuf.
+  string rate = 1;
+  int64 height = 2;
 }

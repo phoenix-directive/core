@@ -1,0 +1,322 @@
+diff --git a/proto/cosmos/auth/v1beta1/genesis.proto b/proto/cosmos/auth/v1beta1/genesis.proto
+index d1aa66e..cca7dd9 100644
+--- a/proto/cosmos/auth/v1beta1/genesis.proto
++++ b/proto/cosmos/auth/v1beta1/genesis.proto
+@@ -15,4 +15,8 @@ message GenesisState {
+ 
+   // accounts are the accounts present at genesis.
+   repeated google.protobuf.Any accounts = 2;
++
++  // Terra preserves the high-water mark even when the last account was deleted.
++  // A missing value is derived from the account list on genesis import.
++  uint64 next_account_number = 3;
+ }
+diff --git a/x/auth/keeper/deterministic_test.go b/x/auth/keeper/deterministic_test.go
+index 3c76e3d..90d53c1 100644
+--- a/x/auth/keeper/deterministic_test.go
++++ b/x/auth/keeper/deterministic_test.go
+@@ -327,7 +327,7 @@ func (suite *DeterministicTestSuite) TestGRPCQueryModuleAccounts() {
+ 
+ 	queryClient := suite.createAndReturnQueryClient(suite.accountKeeper)
+ 	req := &types.QueryModuleAccountsRequest{}
+-	testdata.DeterministicIterations(suite.ctx, suite.T(), req, queryClient.ModuleAccounts, 8709, false)
++	testdata.DeterministicIterations(suite.ctx, suite.T(), req, queryClient.ModuleAccounts, 8565, false)
+ }
+ 
+ func (suite *DeterministicTestSuite) TestGRPCQueryModuleAccountByName() {
+@@ -374,5 +374,5 @@ func (suite *DeterministicTestSuite) TestGRPCQueryModuleAccountByName() {
+ 
+ 	queryClient := suite.createAndReturnQueryClient(suite.accountKeeper)
+ 	req := &types.QueryModuleAccountByNameRequest{Name: "mint"}
+-	testdata.DeterministicIterations(suite.ctx, suite.T(), req, queryClient.ModuleAccountByName, 1399, false)
++	testdata.DeterministicIterations(suite.ctx, suite.T(), req, queryClient.ModuleAccountByName, 1372, false)
+ }
+diff --git a/x/auth/keeper/genesis.go b/x/auth/keeper/genesis.go
+index 96f7852..c2c18fc 100644
+--- a/x/auth/keeper/genesis.go
++++ b/x/auth/keeper/genesis.go
+@@ -20,10 +20,24 @@ func (ak AccountKeeper) InitGenesis(ctx sdk.Context, data types.GenesisState) {
+ 	}
+ 	accounts = types.SanitizeGenesisAccounts(accounts)
+ 
+-	// Set the accounts.
++	// Fresh or legacy genesis has no watermark. Advance past all sanitized
++	// IDs, including zero, before creating fee_collector or other modules.
++	next := data.NextAccountNumber
+ 	for _, acc := range accounts {
++		if acc.GetAccountNumber() > maxTerraAccountNumber {
++			panic("invalid Terra genesis account number")
++		}
++		next = max(next, acc.GetAccountNumber()+1)
+ 		ak.SetAccount(ctx, acc)
+ 	}
++	// The final allocation exports max+1, even if that account is deleted.
++	// Preserve this exhausted counter without accepting it as an account ID.
++	if next > maxTerraAccountNumber+1 {
++		panic("invalid next Terra genesis account number")
++	}
++	if err := ak.AccountNumber.Set(ctx, next); err != nil {
++		panic(err)
++	}
+ 
+ 	ak.GetModuleAccount(ctx, types.FeeCollectorName)
+ }
+@@ -39,5 +53,11 @@ func (ak AccountKeeper) ExportGenesis(ctx sdk.Context) *types.GenesisState {
+ 		return false
+ 	})
+ 
+-	return types.NewGenesisState(params, genAccounts)
++	next, err := ak.AccountNumber.Peek(ctx)
++	if err != nil {
++		panic(err)
++	}
++	state := types.NewGenesisState(params, genAccounts)
++	state.NextAccountNumber = next
++	return state
+ }
+diff --git a/x/auth/keeper/keeper.go b/x/auth/keeper/keeper.go
+index 48d514c..609a213 100644
+--- a/x/auth/keeper/keeper.go
++++ b/x/auth/keeper/keeper.go
+@@ -149,7 +149,7 @@ func NewAccountKeeper(
+ 		permAddrs:       permAddrs,
+ 		authority:       authority,
+ 		Params:          collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.Params](cdc)),
+-		AccountNumber:   collections.NewSequence(sb, types.GlobalAccountNumberKey, "account_number"), //nolint:staticcheck // kept in place for the migration
++		AccountNumber:   collections.NewSequence(sb, types.GlobalAccountNumberKey, "account_number"), //nolint:staticcheck // Terra retains sequential IDs
+ 		Accounts:        collections.NewIndexedMap(sb, types.AddressStoreKeyPrefix, "accounts", sdk.AccAddressKey, codec.CollInterfaceValue[sdk.AccountI](cdc), NewAccountIndexes(sb)),
+ 		UnorderedNonces: collections.NewKeySet(sb, types.UnorderedNoncesKey, "unordered_nonces", collections.PairKeyCodec(collections.Int64Key, collections.BytesKey)),
+ 	}
+@@ -204,10 +204,22 @@ func (ak AccountKeeper) GetSequence(ctx context.Context, addr sdk.AccAddress) (u
+ 	return acc.GetSequence(), nil
+ }
+ 
+-// NextAccountNumber returns new account number.
+-// The global account number is pseudorandomly generated and not meant to be a secure random number.
+-func (ak AccountKeeper) NextAccountNumber(ctx context.Context, acc sdk.AccountI) uint64 {
+-	return types.GenerateID(sdk.UnwrapSDKContext(ctx), acc)
++// Terra keeps Phoenix's account numbers within the exact integer range used by
++// historical wallet signers. This is independent of transaction sequences.
++const maxTerraAccountNumber uint64 = 1<<53 - 1
++
++func (ak AccountKeeper) NextAccountNumber(ctx context.Context, _ sdk.AccountI) uint64 {
++	n, err := ak.AccountNumber.Peek(ctx)
++	if err != nil {
++		panic(err)
++	}
++	if n > maxTerraAccountNumber {
++		panic("Terra account number space exhausted")
++	}
++	if err := ak.AccountNumber.Set(ctx, n+1); err != nil {
++		panic(err)
++	}
++	return n
+ }
+ 
+ // GetModulePermissions fetches per-module account permissions.
+diff --git a/x/auth/keeper/keeper_test.go b/x/auth/keeper/keeper_test.go
+index a76d0be..9df94d5 100644
+--- a/x/auth/keeper/keeper_test.go
++++ b/x/auth/keeper/keeper_test.go
+@@ -177,22 +177,10 @@ func (suite *KeeperTestSuite) TestInitGenesis() {
+ 	// fee_collector module account should be created during InitGenesis
+ 	feeCollector := suite.accountKeeper.GetModuleAccount(ctx, "fee_collector")
+ 	suite.Require().NotNil(feeCollector)
+-	// Hash-based IDs always have top bit set
+-	suite.Require().NotZero(feeCollector.GetAccountNumber()&(uint64(1)<<63), "fee_collector account number should have top bit set")
+-
+-	// NextAccountNumber should produce a hash-based ID (top bit set) for any account
++	suite.Require().EqualValues(6, feeCollector.GetAccountNumber())
+ 	acc := types.NewBaseAccountWithAddress(sdk.AccAddress(pubKey1.Address()))
+-	nextNum := suite.accountKeeper.NextAccountNumber(ctx, acc)
+-	suite.Require().NotZero(nextNum&(uint64(1)<<63), "NextAccountNumber should produce hash-based ID with top bit set")
+-
+-	// NextAccountNumber is deterministic: same context + same account => same ID
+-	nextNum2 := suite.accountKeeper.NextAccountNumber(ctx, acc)
+-	suite.Require().Equal(nextNum, nextNum2, "NextAccountNumber should be deterministic")
+-
+-	// Different accounts in the same context get different IDs
+-	acc2 := types.NewBaseAccountWithAddress(sdk.AccAddress(pubKey2.Address()))
+-	nextNum3 := suite.accountKeeper.NextAccountNumber(ctx, acc2)
+-	suite.Require().NotEqual(nextNum, nextNum3, "different addresses should produce different IDs")
++	suite.Require().EqualValues(7, suite.accountKeeper.NextAccountNumber(ctx, acc))
++	suite.Require().EqualValues(8, suite.accountKeeper.NextAccountNumber(ctx, acc))
+ 
+ 	suite.SetupTest() // reset
+ 	ctx = suite.ctx
+@@ -217,8 +205,8 @@ func (suite *KeeperTestSuite) TestInitGenesis() {
+ 
+ 	// Genesis account retains its explicit account number
+ 	suite.Require().Equal(0, int(suite.accountKeeper.GetAccount(ctx, sdk.AccAddress(pubKey1.Address())).GetAccountNumber()))
+-	// fee_collector gets a hash-based ID
++	// fee_collector follows the zero account
+ 	feeCollector = suite.accountKeeper.GetModuleAccount(ctx, "fee_collector")
+ 	suite.Require().NotNil(feeCollector)
+-	suite.Require().NotZero(feeCollector.GetAccountNumber()&(uint64(1)<<63), "fee_collector should have hash-based ID")
++	suite.Require().EqualValues(1, feeCollector.GetAccountNumber())
+ }
+diff --git a/x/auth/keeper/migrations.go b/x/auth/keeper/migrations.go
+index 4d730fd..2fbc410 100644
+--- a/x/auth/keeper/migrations.go
++++ b/x/auth/keeper/migrations.go
+@@ -1,10 +1,13 @@
+ package keeper
+ 
+ import (
++	"fmt"
++
++	"cosmossdk.io/collections"
++
+ 	"github.com/cosmos/gogoproto/grpc"
+ 
+ 	sdk "github.com/cosmos/cosmos-sdk/types"
+-	v6 "github.com/cosmos/cosmos-sdk/x/auth/migrations/v6"
+ 	v7 "github.com/cosmos/cosmos-sdk/x/auth/migrations/v7"
+ )
+ 
+@@ -19,10 +22,21 @@ func NewMigrator(keeper AccountKeeper, queryServer grpc.Server) Migrator {
+ 	return Migrator{keeper: keeper, queryServer: queryServer}
+ }
+ 
+-// Migrate5to6 migrates the x/auth module state from the consensus version 5 to
+-// version 6. Specifically, it removes the global account number from storage.
++// Migrate5to6 retains the Phoenix counter. A missing or stale counter must
++// fail the upgrade rather than reuse numbers after the chain restarts.
+ func (m Migrator) Migrate5to6(ctx sdk.Context) error {
+-	return v6.Migrate(ctx, m.keeper.storeService, m.keeper.AccountNumber)
++	next, err := (collections.Item[uint64])(m.keeper.AccountNumber).Get(ctx)
++	if err != nil {
++		return fmt.Errorf("read Phoenix account counter: %w", err)
++	}
++	if next > maxTerraAccountNumber {
++		return fmt.Errorf("invalid Phoenix account counter %d", next)
++	}
++	// A single ordered seek suffices, including when next itself is a gap.
++	r := new(collections.Range[uint64]).StartInclusive(next)
++	return m.keeper.Accounts.Indexes.Number.Walk(ctx, r, func(id uint64, _ sdk.AccAddress) (bool, error) {
++		return true, fmt.Errorf("Phoenix account counter %d must exceed indexed account %d", next, id)
++	})
+ }
+ 
+ // Migrate6to7 migrates the x/auth module state from the consensus version 6 to
+diff --git a/x/auth/types/genesis.pb.go b/x/auth/types/genesis.pb.go
+index 5331493..c1c8547 100644
+--- a/x/auth/types/genesis.pb.go
++++ b/x/auth/types/genesis.pb.go
+@@ -31,6 +31,9 @@ type GenesisState struct {
+ 	Params Params `protobuf:"bytes,1,opt,name=params,proto3" json:"params"`
+ 	// accounts are the accounts present at genesis.
+ 	Accounts []*any.Any `protobuf:"bytes,2,rep,name=accounts,proto3" json:"accounts,omitempty"`
++	// Terra preserves the high-water mark even when the last account was deleted.
++	// A missing value is derived from the account list on genesis import.
++	NextAccountNumber uint64 `protobuf:"varint,3,opt,name=next_account_number,json=nextAccountNumber,proto3" json:"next_account_number,omitempty"`
+ }
+ 
+ func (m *GenesisState) Reset()         { *m = GenesisState{} }
+@@ -80,6 +83,13 @@ func (m *GenesisState) GetAccounts() []*any.Any {
+ 	return nil
+ }
+ 
++func (m *GenesisState) GetNextAccountNumber() uint64 {
++	if m != nil {
++		return m.NextAccountNumber
++	}
++	return 0
++}
++
+ func init() {
+ 	proto.RegisterType((*GenesisState)(nil), "cosmos.auth.v1beta1.GenesisState")
+ }
+@@ -87,24 +97,26 @@ func init() {
+ func init() { proto.RegisterFile("cosmos/auth/v1beta1/genesis.proto", fileDescriptor_d897ccbce9822332) }
+ 
+ var fileDescriptor_d897ccbce9822332 = []byte{
+-	// 269 bytes of a gzipped FileDescriptorProto
+-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xe2, 0x52, 0x4c, 0xce, 0x2f, 0xce,
+-	0xcd, 0x2f, 0xd6, 0x4f, 0x2c, 0x2d, 0xc9, 0xd0, 0x2f, 0x33, 0x4c, 0x4a, 0x2d, 0x49, 0x34, 0xd4,
+-	0x4f, 0x4f, 0xcd, 0x4b, 0x2d, 0xce, 0x2c, 0xd6, 0x2b, 0x28, 0xca, 0x2f, 0xc9, 0x17, 0x12, 0x86,
+-	0x28, 0xd1, 0x03, 0x29, 0xd1, 0x83, 0x2a, 0x91, 0x92, 0x4c, 0xcf, 0xcf, 0x4f, 0xcf, 0x49, 0xd5,
+-	0x07, 0x2b, 0x49, 0x2a, 0x4d, 0xd3, 0x4f, 0xcc, 0xab, 0x84, 0xa8, 0x97, 0x12, 0x49, 0xcf, 0x4f,
+-	0xcf, 0x07, 0x33, 0xf5, 0x41, 0x2c, 0xa8, 0xa8, 0x1c, 0x36, 0x8b, 0xc0, 0x46, 0x42, 0xe4, 0x05,
+-	0x13, 0x73, 0x33, 0xf3, 0xf2, 0xf5, 0xc1, 0x24, 0x44, 0x48, 0xa9, 0x81, 0x91, 0x8b, 0xc7, 0x1d,
+-	0xe2, 0x94, 0xe0, 0x92, 0xc4, 0x92, 0x54, 0x21, 0x3b, 0x2e, 0xb6, 0x82, 0xc4, 0xa2, 0xc4, 0xdc,
+-	0x62, 0x09, 0x46, 0x05, 0x46, 0x0d, 0x6e, 0x23, 0x69, 0x3d, 0x2c, 0x4e, 0xd3, 0x0b, 0x00, 0x2b,
+-	0x71, 0xe2, 0x3c, 0x71, 0x4f, 0x9e, 0x61, 0xc5, 0xf3, 0x0d, 0x5a, 0x8c, 0x41, 0x50, 0x5d, 0x42,
+-	0x06, 0x5c, 0x1c, 0x89, 0xc9, 0xc9, 0xf9, 0xa5, 0x79, 0x25, 0xc5, 0x12, 0x4c, 0x0a, 0xcc, 0x1a,
+-	0xdc, 0x46, 0x22, 0x7a, 0x10, 0x7f, 0xe8, 0xc1, 0xfc, 0xa1, 0xe7, 0x98, 0x57, 0x19, 0x04, 0x57,
+-	0xe5, 0xe4, 0x7c, 0xe2, 0x91, 0x1c, 0xe3, 0x85, 0x47, 0x72, 0x8c, 0x0f, 0x1e, 0xc9, 0x31, 0x4e,
+-	0x78, 0x2c, 0xc7, 0x70, 0xe1, 0xb1, 0x1c, 0xc3, 0x8d, 0xc7, 0x72, 0x0c, 0x51, 0x9a, 0xe9, 0x99,
+-	0x25, 0x19, 0xa5, 0x49, 0x7a, 0xc9, 0xf9, 0xb9, 0xfa, 0x50, 0xaf, 0x41, 0x28, 0xdd, 0xe2, 0x94,
+-	0x6c, 0xfd, 0x0a, 0x88, 0x3f, 0x4b, 0x2a, 0x0b, 0x52, 0x8b, 0x93, 0xd8, 0xc0, 0x86, 0x1b, 0x03,
+-	0x02, 0x00, 0x00, 0xff, 0xff, 0xf5, 0x70, 0x8d, 0xea, 0x6c, 0x01, 0x00, 0x00,
++	// 302 bytes of a gzipped FileDescriptorProto
++	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x6c, 0x90, 0xb1, 0x4e, 0xc3, 0x30,
++	0x10, 0x86, 0x63, 0x8a, 0x2a, 0x48, 0x59, 0x9a, 0x76, 0x28, 0x45, 0x32, 0x85, 0x29, 0x20, 0x61,
++	0xd3, 0xb2, 0x23, 0xb5, 0x0c, 0x6c, 0x08, 0x85, 0x8d, 0xa5, 0x72, 0x82, 0x71, 0x23, 0x88, 0x2f,
++	0x8a, 0x1d, 0xd4, 0xbc, 0x05, 0x8f, 0xc1, 0xd8, 0xc7, 0xe8, 0xd8, 0x91, 0x09, 0xa1, 0x64, 0xe0,
++	0x35, 0x50, 0xec, 0xc0, 0xd4, 0xc5, 0x3e, 0xfd, 0xff, 0x67, 0xdf, 0x7f, 0xe7, 0x9e, 0x44, 0xa0,
++	0x12, 0x50, 0x94, 0xe5, 0x7a, 0x41, 0xdf, 0xc6, 0x21, 0xd7, 0x6c, 0x4c, 0x05, 0x97, 0x5c, 0xc5,
++	0x8a, 0xa4, 0x19, 0x68, 0xf0, 0x7a, 0x16, 0x21, 0x35, 0x42, 0x1a, 0x64, 0x78, 0x28, 0x00, 0xc4,
++	0x2b, 0xa7, 0x06, 0x09, 0xf3, 0x67, 0xca, 0x64, 0x61, 0xf9, 0x61, 0x5f, 0x80, 0x00, 0x53, 0xd2,
++	0xba, 0x6a, 0x54, 0xbc, 0xad, 0x91, 0xf9, 0xd2, 0xfa, 0x5d, 0x96, 0xc4, 0x12, 0xa8, 0x39, 0xad,
++	0x74, 0xba, 0x42, 0xee, 0xc1, 0xad, 0x8d, 0xf2, 0xa0, 0x99, 0xe6, 0xde, 0xb5, 0xdb, 0x4e, 0x59,
++	0xc6, 0x12, 0x35, 0x40, 0x23, 0xe4, 0x77, 0x26, 0x47, 0x64, 0x4b, 0x34, 0x72, 0x6f, 0x90, 0xd9,
++	0xfe, 0xfa, 0xeb, 0xd8, 0xf9, 0xf8, 0x59, 0x9d, 0xa3, 0xa0, 0x79, 0xe5, 0x5d, 0xba, 0x7b, 0x2c,
++	0x8a, 0x20, 0x97, 0x5a, 0x0d, 0x76, 0x46, 0x2d, 0xbf, 0x33, 0xe9, 0x13, 0x3b, 0x07, 0xf9, 0x9b,
++	0x83, 0x4c, 0x65, 0x11, 0xfc, 0x53, 0x1e, 0x71, 0x7b, 0x92, 0x2f, 0xf5, 0xbc, 0x11, 0xe6, 0x32,
++	0x4f, 0x42, 0x9e, 0x0d, 0x5a, 0x23, 0xe4, 0xef, 0x06, 0xdd, 0xda, 0x9a, 0x5a, 0xe7, 0xce, 0x18,
++	0xb3, 0x9b, 0x75, 0x89, 0xd1, 0xa6, 0xc4, 0xe8, 0xbb, 0xc4, 0xe8, 0xbd, 0xc2, 0xce, 0xa6, 0xc2,
++	0xce, 0x67, 0x85, 0x9d, 0xc7, 0x33, 0x11, 0xeb, 0x45, 0x1e, 0x92, 0x08, 0x12, 0xda, 0xac, 0xc2,
++	0x5e, 0x17, 0xea, 0xe9, 0x85, 0x2e, 0xed, 0x5e, 0x74, 0x91, 0x72, 0x15, 0xb6, 0x4d, 0x98, 0xab,
++	0xdf, 0x00, 0x00, 0x00, 0xff, 0xff, 0x15, 0xce, 0xb8, 0x2b, 0x9c, 0x01, 0x00, 0x00,
+ }
+ 
+ func (m *GenesisState) Marshal() (dAtA []byte, err error) {
+@@ -127,6 +139,11 @@ func (m *GenesisState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+ 	_ = i
+ 	var l int
+ 	_ = l
++	if m.NextAccountNumber != 0 {
++		i = encodeVarintGenesis(dAtA, i, uint64(m.NextAccountNumber))
++		i--
++		dAtA[i] = 0x18
++	}
+ 	if len(m.Accounts) > 0 {
+ 		for iNdEx := len(m.Accounts) - 1; iNdEx >= 0; iNdEx-- {
+ 			{
+@@ -179,6 +196,9 @@ func (m *GenesisState) Size() (n int) {
+ 			n += 1 + l + sovGenesis(uint64(l))
+ 		}
+ 	}
++	if m.NextAccountNumber != 0 {
++		n += 1 + sovGenesis(uint64(m.NextAccountNumber))
++	}
+ 	return n
+ }
+ 
+@@ -284,6 +304,25 @@ func (m *GenesisState) Unmarshal(dAtA []byte) error {
+ 				return err
+ 			}
+ 			iNdEx = postIndex
++		case 3:
++			if wireType != 0 {
++				return fmt.Errorf("proto: wrong wireType = %d for field NextAccountNumber", wireType)
++			}
++			m.NextAccountNumber = 0
++			for shift := uint(0); ; shift += 7 {
++				if shift >= 64 {
++					return ErrIntOverflowGenesis
++				}
++				if iNdEx >= l {
++					return io.ErrUnexpectedEOF
++				}
++				b := dAtA[iNdEx]
++				iNdEx++
++				m.NextAccountNumber |= uint64(b&0x7F) << shift
++				if b < 0x80 {
++					break
++				}
++			}
+ 		default:
+ 			iNdEx = preIndex
+ 			skippy, err := skipGenesis(dAtA[iNdEx:])

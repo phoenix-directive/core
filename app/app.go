@@ -268,6 +268,7 @@ func (app *TerraApp) RegisterAPIRoutes(apiSvr *api.Server, apiConfig config.APIC
 	nodeservice.RegisterGRPCGatewayRoutes(clientCtx, apiSvr.GRPCGatewayRouter)
 	// Register legacy and grpc-gateway routes for all modules.
 	ModuleBasics.RegisterGRPCGatewayRoutes(clientCtx, apiSvr.GRPCGatewayRouter)
+	registerLegacyQueries(apiSvr.Router, apiSvr.GRPCGatewayRouter)
 
 	// register swagger API from root so that other applications can override easily
 	if apiConfig.Swagger {
@@ -354,7 +355,13 @@ func (app *TerraApp) BeginBlocker(ctx sdk.Context) (sdk.BeginBlock, error) {
 
 // EndBlocker application updates every end block
 func (app *TerraApp) EndBlocker(ctx sdk.Context) (sdk.EndBlock, error) {
-	return app.mm.EndBlock(ctx)
+	end, err := app.mm.EndBlock(ctx)
+	if err == nil {
+		// Sample after every end blocker, including staking and Wasm. The
+		// liquid staking module itself must run before staking.
+		app.Keepers.LiquidStakingKeeper.RefreshCommittedExchangeRate(ctx)
+	}
+	return end, err
 }
 
 // LoadHeight loads a particular height

@@ -53,19 +53,20 @@ func (s *KeeperTestSuite) TestCreateModuleAccount() {
 	s.Require().Nil(tokenfactoryModuleAccount)
 
 	// create module account
+	next, err := s.App.Keepers.AccountKeeper.AccountNumber.Peek(s.Ctx)
+	s.Require().NoError(err)
 	s.App.Keepers.TokenFactoryKeeper.CreateModuleAccount(s.Ctx)
 
 	// check that the module account is now initialized
 	tokenfactoryModuleAccount = s.App.Keepers.AccountKeeper.GetAccount(s.Ctx, s.App.Keepers.AccountKeeper.GetModuleAddress(types.ModuleName))
 	s.Require().NotNil(tokenfactoryModuleAccount)
 
-	// check that the account number of the module account is now initialized
-	// correctly. The SDK no longer numbers accounts in sequence: it derives the
-	// number from the block and the account, and sets the top bit so that it
-	// cannot collide with a number from the old sequence.
-	accountNumber := tokenfactoryModuleAccount.GetAccountNumber()
-	s.Require().Equal(s.App.Keepers.AccountKeeper.NextAccountNumber(s.Ctx, tokenfactoryModuleAccount), accountNumber)
-	s.Require().NotZero(accountNumber >> 63)
+	// Terra keeps sequential account numbers: the module account takes the next
+	// one and advances the counter by exactly one.
+	s.Require().Equal(next, tokenfactoryModuleAccount.GetAccountNumber())
+	after, err := s.App.Keepers.AccountKeeper.AccountNumber.Peek(s.Ctx)
+	s.Require().NoError(err)
+	s.Require().Equal(next+1, after)
 }
 
 func (s *KeeperTestSuite) TestBurnFromModuleAccount() {

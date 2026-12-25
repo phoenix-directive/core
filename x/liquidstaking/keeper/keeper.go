@@ -79,6 +79,9 @@ type Keeper struct {
 	// found without a scan.
 	OperationExpiry collections.KeySet[collections.Triple[int64, []byte, string]]
 
+	// The end-block quote is derived and rebuilt after genesis import.
+	committedRate collections.Item[types.QueryCommittedExchangeRateResponse]
+
 	// fault lets tests fail a named point. It is nil in a running node.
 	fault func(point string) error
 }
@@ -132,6 +135,7 @@ func NewKeeper(
 	k.Arrivals = collections.NewMap(sb, types.ArrivalsKey, "arrivals", collections.PairKeyCodec(collections.StringKey, collections.Int64Key), codec.CollValue[types.ArrivalEntry](cdc))
 	k.ArrivalBases = collections.NewMap(sb, types.ArrivalBasesKey, "arrival_bases", collections.StringKey, codec.CollValue[types.ArrivalBase](cdc))
 	k.Allocation = collections.NewItem(sb, types.AllocationKey, "allocation", codec.CollValue[types.Allocation](cdc))
+	k.committedRate = collections.NewItem(sb, types.CommittedRateKey, "committed_rate", codec.CollValue[types.QueryCommittedExchangeRateResponse](cdc))
 	schema, err := sb.Build()
 	if err != nil {
 		panic(err)

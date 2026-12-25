@@ -57,6 +57,7 @@ var (
 	ArrivalBasesKey    = collections.NewPrefix(26)
 	AllocationKey      = collections.NewPrefix(27)
 	OperationExpiryKey = collections.NewPrefix(28)
+	CommittedRateKey   = collections.NewPrefix(29)
 )
 
 // Triggers recorded on a settlement checkpoint.

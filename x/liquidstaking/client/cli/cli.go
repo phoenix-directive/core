@@ -192,6 +192,14 @@ func NewQueryCmd() *cobra.Command {
 			func(_ client.Context, cmd *cobra.Command, q types.QueryClient, _ []string) (proto.Message, error) {
 				return q.Pool(cmd.Context(), &types.QueryPoolRequest{})
 			}),
+		queryCmd("exchange-rate", "Show the live LUNA per xLUNA rate", cobra.NoArgs,
+			func(_ client.Context, cmd *cobra.Command, q types.QueryClient, _ []string) (proto.Message, error) {
+				return q.ExchangeRate(cmd.Context(), &types.QueryExchangeRateRequest{})
+			}),
+		queryCmd("committed-exchange-rate", "Show the last successful end-block xLUNA rate and its height", cobra.NoArgs,
+			func(_ client.Context, cmd *cobra.Command, q types.QueryClient, _ []string) (proto.Message, error) {
+				return q.CommittedExchangeRate(cmd.Context(), &types.QueryCommittedExchangeRateRequest{})
+			}),
 		queryCmd("epoch", "Show the epoch schedule and the last boundary report", cobra.NoArgs,
 			func(_ client.Context, cmd *cobra.Command, q types.QueryClient, _ []string) (proto.Message, error) {
 				return q.Epoch(cmd.Context(), &types.QueryEpochRequest{})

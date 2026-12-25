@@ -1,0 +1,55 @@
+diff --git a/rpc/core/blocks.go b/rpc/core/blocks.go
+index 19598b5..fc2ad38 100644
+--- a/rpc/core/blocks.go
++++ b/rpc/core/blocks.go
+@@ -193,7 +193,10 @@ func (env *Environment) BlockResults(_ *rpctypes.Context, heightPtr *int64) (*ct
+ 		return nil, err
+ 	}
+ 
++	begin, end := ctypes.LegacyBlockEvents(results.Events)
+ 	return &ctypes.ResultBlockResults{
++		BeginBlockEvents:      begin,
++		EndBlockEvents:        end,
+ 		Height:                height,
+ 		TxsResults:            results.TxResults,
+ 		FinalizeBlockEvents:   results.Events,
+diff --git a/rpc/core/types/responses.go b/rpc/core/types/responses.go
+index e39d597..cfde2be 100644
+--- a/rpc/core/types/responses.go
++++ b/rpc/core/types/responses.go
+@@ -52,8 +52,12 @@ type ResultCommit struct {
+ 
+ // ABCI results from a block
+ type ResultBlockResults struct {
+-	Height                int64                     `json:"height"`
+-	TxsResults            []*abci.ExecTxResult      `json:"txs_results"`
++	Height     int64                `json:"height"`
++	TxsResults []*abci.ExecTxResult `json:"txs_results"`
++	// Consensus and modern clients use FinalizeBlockEvents. The legacy fields
++	// project the same events for clients that select the 0.37 decoder.
++	BeginBlockEvents      []abci.Event              `json:"begin_block_events,omitempty"`
++	EndBlockEvents        []abci.Event              `json:"end_block_events,omitempty"`
+ 	FinalizeBlockEvents   []abci.Event              `json:"finalize_block_events"`
+ 	ValidatorUpdates      []abci.ValidatorUpdate    `json:"validator_updates"`
+ 	ConsensusParamUpdates *cmtproto.ConsensusParams `json:"consensus_param_updates"`
+@@ -254,3 +258,20 @@ type ResultEvent struct {
+ 	Data   types.TMEventData   `json:"data"`
+ 	Events map[string][]string `json:"events"`
+ }
++
++// LegacyBlockEvents partitions the SDK's finalization events without modifying
++// them. BaseApp appends the phase as the last attribute. Unmarked pre-block
++// events precede BeginBlock and are included in its legacy view.
++func LegacyBlockEvents(events []abci.Event) (begin, end []abci.Event) {
++	for _, ev := range events {
++		if n := len(ev.Attributes); n != 0 {
++			last := ev.Attributes[n-1]
++			if last.Key == "mode" && last.Value == "EndBlock" {
++				end = append(end, ev)
++				continue
++			}
++		}
++		begin = append(begin, ev)
++	}
++	return begin, end
++}
