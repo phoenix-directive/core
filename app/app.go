@@ -224,6 +224,16 @@ func NewTerraApp(
 	app.SetPostHandler(postHandler)
 	app.SetEndBlocker(app.EndBlocker)
 
+	// IAVL contains code metadata, but the VM keeps the executable on disk.
+	// Register on both snapshot producers and state-sync consumers.
+	if manager := app.SnapshotManager(); manager != nil {
+		if err := manager.RegisterExtensions(
+			wasmkeeper.NewWasmSnapshotter(app.CommitMultiStore(), app.Keepers.WasmKeeper.Keeper),
+		); err != nil {
+			panic(err)
+		}
+	}
+
 	if loadLatest {
 		if err := app.LoadLatestVersion(); err != nil {
 			tmos.Exit(err.Error())
